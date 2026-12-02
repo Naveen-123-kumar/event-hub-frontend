@@ -30,6 +30,13 @@ export const resetPasswordSchema = Yup.object({
     .oneOf([Yup.ref("password")], "Passwords must match"),
 });
 
+export const loginOtpSchema = Yup.object({
+  email,
+  otp: Yup.string()
+    .required("OTP is required")
+    .matches(/^\d{6}$/, "OTP must be 6 digits"),
+});
+
 export const verifyOtpSchema = Yup.object({
   otp: Yup.string()
     .required("OTP is required")

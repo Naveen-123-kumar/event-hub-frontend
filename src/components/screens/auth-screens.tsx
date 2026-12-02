@@ -2,21 +2,25 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Formik, Form } from "formik";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, PasswordInput } from "@/components/ui/input";
 import {
   forgotPasswordRequest,
+  generateOtpRequest,
+  loginWithOtpRequest,
   oauthUrl,
   registerRequest,
+  requestLoginOtp,
   resetPasswordRequest,
   verifyEmailByTokenRequest,
   verifyEmailRequest,
 } from "@/lib/api/services";
 import {
   forgotPasswordSchema,
+  loginOtpSchema,
   loginSchema,
   registerSchema,
   resetPasswordSchema,
@@ -58,7 +62,10 @@ export function LoginScreen() {
   const router = useRouter();
   const params = useSearchParams();
   const login = useAuthStore((s) => s.login);
+  const setSession = useAuthStore((s) => s.setSession);
   const push = useToastStore((s) => s.push);
+  const [otpMode, setOtpMode] = useState(false);
+  const [codeSent, setCodeSent] = useState(false);
 
   useEffect(() => {
     const error = params.get("error");
@@ -69,6 +76,99 @@ export function LoginScreen() {
       push({ title: "Email verified", description: "You can sign in now." });
     }
   }, [params, push]);
+
+  if (otpMode) {
+    return (
+      <AuthFrame
+        title="Sign in with a code."
+        body="We email a 6-digit code. It expires in 5 minutes and signs you in without a password."
+      >
+        <Formik
+          initialValues={{ email: "", otp: "" }}
+          validationSchema={codeSent ? loginOtpSchema : forgotPasswordSchema}
+          onSubmit={async (values, helpers) => {
+            try {
+              const tokens = await loginWithOtpRequest(values.email, values.otp);
+              const user = setSession(tokens.accessToken, tokens.refreshToken, values.email);
+              if (!user) throw new Error("Could not read session");
+              helpers.resetForm();
+              push({ title: "Welcome back", description: user.email });
+              router.replace(isAdminRole(user.role) ? "/admin" : "/events");
+            } catch (error) {
+              helpers.setStatus(error instanceof Error ? error.message : "Invalid code");
+            } finally {
+              helpers.setSubmitting(false);
+            }
+          }}
+        >
+          {({ values, errors, touched, handleChange, handleBlur, isSubmitting, status, setFieldError, setStatus }) => (
+            <Form className="grid gap-4" noValidate>
+              <Field label="Email" error={touched.email ? errors.email : undefined}>
+                <Input
+                  name="email"
+                  type="email"
+                  value={values.email}
+                  onChange={handleChange}
+                  onBlur={handleBlur}
+                  aria-invalid={Boolean(touched.email && errors.email)}
+                />
+              </Field>
+              {codeSent ? (
+                <Field label="Sign-in code" error={touched.otp ? errors.otp : undefined}>
+                  <Input
+                    name="otp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={values.otp}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    aria-invalid={Boolean(touched.otp && errors.otp)}
+                  />
+                </Field>
+              ) : null}
+              <FormError message={status} />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSubmitting}
+                onClick={async () => {
+                  try {
+                    await forgotPasswordSchema.validate({ email: values.email });
+                    await requestLoginOtp(values.email);
+                    setCodeSent(true);
+                    setStatus(undefined);
+                    push({ title: "Code sent", description: "Check your inbox for a 6-digit code." });
+                  } catch (error) {
+                    const message = error instanceof Error ? error.message : "Could not send a code";
+                    if (message.toLowerCase().includes("email")) setFieldError("email", message);
+                    else setStatus(message);
+                  }
+                }}
+              >
+                {codeSent ? "Send a new code" : "Email me a code"}
+              </Button>
+              {codeSent ? (
+                <Button type="submit" disabled={isSubmitting}>
+                  {isSubmitting ? "Signing in…" : "Sign in with code"}
+                </Button>
+              ) : null}
+              <button
+                type="button"
+                className="text-left text-sm underline"
+                onClick={() => {
+                  setOtpMode(false);
+                  setCodeSent(false);
+                }}
+              >
+                Use password instead
+              </button>
+            </Form>
+          )}
+        </Formik>
+      </AuthFrame>
+    );
+  }
 
   return (
     <AuthFrame title="Come in quietly." body="JWT access lasts 12 minutes. We refresh in the background so checkout does not drop.">
@@ -135,6 +235,10 @@ export function LoginScreen() {
               </Button>
             </div>
             <p className="text-sm text-ink/60">
+              <button type="button" className="underline" onClick={() => setOtpMode(true)}>
+                Sign in with a code
+              </button>
+              {" · "}
               <Link href="/forgot-password" className="underline">
                 Forgot password
               </Link>
@@ -236,6 +340,7 @@ export function VerifyEmailScreen() {
   const params = useSearchParams();
   const router = useRouter();
   const push = useToastStore((s) => s.push);
+  const [sendingCode, setSendingCode] = useState(false);
   const email = params.get("email") ?? "";
   const token = params.get("token") ?? "";
   const linkError = params.get("error");
@@ -313,6 +418,28 @@ export function VerifyEmailScreen() {
               />
             </Field>
             <FormError message={status} />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={sendingCode || !email}
+              onClick={async () => {
+                setSendingCode(true);
+                try {
+                  await generateOtpRequest(email);
+                  push({ title: "Code sent", description: "Enter the 6-digit code from your email." });
+                } catch (error) {
+                  push({
+                    title: "Could not send a code",
+                    description: error instanceof Error ? error.message : "Try again",
+                    tone: "err",
+                  });
+                } finally {
+                  setSendingCode(false);
+                }
+              }}
+            >
+              {sendingCode ? "Sending…" : "Email me a code"}
+            </Button>
             <Button type="submit" disabled={isSubmitting || !email}>
               {isSubmitting ? "Verifying…" : "Verify OTP"}
             </Button>

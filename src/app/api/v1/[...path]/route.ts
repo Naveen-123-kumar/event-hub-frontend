@@ -63,7 +63,11 @@ async function proxy(req: NextRequest, context: { params: Promise<{ path: string
 
   const res = NextResponse.json(json, { status: upstream.status });
 
-  if (targetPath.endsWith("/login") || targetPath.endsWith("/refresh-token")) {
+  if (
+    targetPath.endsWith("/login") ||
+    targetPath.endsWith("/otp/login") ||
+    targetPath.endsWith("/refresh-token")
+  ) {
     const payload = json as { data?: { accessToken?: string; refreshToken?: string } };
     const access = payload.data?.accessToken;
     const refresh = payload.data?.refreshToken;

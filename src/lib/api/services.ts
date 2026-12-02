@@ -116,6 +116,32 @@ export async function registerRequest(email: string, password: string) {
   }
 }
 
+export async function requestLoginOtp(email: string) {
+  if (!(await useLiveApi())) return { sent: true };
+  try {
+    return await apiClient.post("/auth/otp/request", { email });
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function loginWithOtpRequest(email: string, otp: string) {
+  if (!(await useLiveApi())) {
+    if (!/^\d{6}$/.test(otp)) throw new Error("OTP must be 6 digits");
+    return {
+      accessToken: mockJwt(email, "customer"),
+      refreshToken: "mock_refresh",
+    };
+  }
+  try {
+    return await bffData<{ accessToken: string; refreshToken: string }>(
+      apiClient.post("/auth/otp/login", { email, otp }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
 export async function generateOtpRequest(email: string) {
   if (!(await useLiveApi())) return { sent: true };
   try {
