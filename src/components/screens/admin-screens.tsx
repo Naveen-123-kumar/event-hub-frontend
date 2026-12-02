@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { AdminShell } from "@/components/layout/admin-shell";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
-import { Field, Input, Textarea } from "@/components/ui/input";
+import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   createEvent,
@@ -15,6 +15,7 @@ import {
   deleteUserRequest,
   dismissNotification,
   listEvents,
+  listOrganizations,
   listMyBookings,
   listNotifications,
   listPayments,
@@ -33,7 +34,8 @@ import { formatCurrency, formatDateTime } from "@/lib/format";
 import { mockBookings, mockEvents, mockNotifications, mockPayments } from "@/lib/mocks/data";
 import { eventCreateSchema } from "@/lib/validation/schemas";
 import { roleLabel } from "@/lib/roles";
-import type { BookingRecord, EventRecord, NotificationRecord, PaymentRecord, UserRecord } from "@/lib/types";
+import type { BookingRecord, EventRecord, NotificationRecord, OrganizationRecord, PaymentRecord, UserRecord } from "@/lib/types";
+import { useAuthStore } from "@/stores/auth-store";
 import { useToastStore } from "@/stores/toast-store";
 
 const AnalyticsCharts = dynamic(
@@ -110,8 +112,32 @@ export function AdminEventsScreen() {
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [registrations, setRegistrations] = useState<BookingRecord[]>([]);
   const push = useToastStore((s) => s.push);
+  const role = useAuthStore((s) => s.user?.role);
+  const canManageEvents = role === "super_admin" || role === "organization_admin" || role === "event_manager";
+  async function changeEvent(title: string, action: () => Promise<unknown>) {
+    try {
+      await action();
+      push({ title });
+      reload();
+    } catch (error) {
+      push({
+        title: "Could not update event",
+        description: error instanceof Error ? error.message : "Try again",
+        tone: "err",
+      });
+    }
+  }
+
   const reload = () => {
-    listEvents({ page: 1 }).then((res) => setEvents(res.data));
+    listEvents({ page: 1, liveOnly: true })
+      .then((res) => setEvents(res.data))
+      .catch((error: unknown) =>
+        push({
+          title: "Could not load events",
+          description: error instanceof Error ? error.message : "Try again",
+          tone: "err",
+        }),
+      );
   };
 
   useEffect(() => {
@@ -137,6 +163,13 @@ export function AdminEventsScreen() {
             </tr>
           </thead>
           <tbody>
+            {events.length === 0 ? (
+              <tr>
+                <td className="px-4 py-6 text-ink/50" colSpan={4}>
+                  No events for this account yet. Create one, and choose an organization if you are a Super Admin.
+                </td>
+              </tr>
+            ) : null}
             {events.map((event) => (
               <tr key={event._id} className="border-t border-ink/8">
                 <td className="px-4 py-3">{event.title}</td>
@@ -150,48 +183,44 @@ export function AdminEventsScreen() {
                       size="sm"
                       variant="ghost"
                       onClick={async () => {
-                        const data = await listEventRegistrations(event._id);
-                        setRegistrations(data.registrations ?? []);
-                        push({ title: "Registrations", description: `${data.registrations?.length ?? 0} for ${event.title}` });
+                        try {
+                          const data = await listEventRegistrations(event._id);
+                          setRegistrations(data.registrations ?? []);
+                          push({ title: "Registrations", description: `${data.registrations?.length ?? 0} for ${event.title}` });
+                        } catch (error) {
+                          push({
+                            title: "Could not load registrations",
+                            description: error instanceof Error ? error.message : "Try again",
+                            tone: "err",
+                          });
+                        }
                       }}
                     >
                       Registrations
                     </Button>
-                    {event.status === "DRAFT" ? (
+                    {canManageEvents && event.status === "DRAFT" ? (
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={async () => {
-                          await publishEvent(event._id);
-                          push({ title: "Published" });
-                          reload();
-                        }}
+                        onClick={() => changeEvent("Published", () => publishEvent(event._id))}
                       >
                         Publish
                       </Button>
                     ) : null}
-                    {event.status === "PUBLISHED" ? (
+                    {canManageEvents && event.status === "PUBLISHED" ? (
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={async () => {
-                          await unpublishEvent(event._id);
-                          push({ title: "Unpublished" });
-                          reload();
-                        }}
+                        onClick={() => changeEvent("Unpublished", () => unpublishEvent(event._id))}
                       >
                         Unpublish
                       </Button>
                     ) : null}
-                    {event.status === "PUBLISHED" ? (
+                    {canManageEvents && event.status === "PUBLISHED" ? (
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={async () => {
-                          await setEventStatus(event._id, "CANCELLED");
-                          push({ title: "Event cancelled" });
-                          reload();
-                        }}
+                        onClick={() => changeEvent("Event cancelled", () => setEventStatus(event._id, "CANCELLED"))}
                       >
                         Cancel
                       </Button>
@@ -220,6 +249,14 @@ export function AdminEventsScreen() {
 
 export function AdminEventCreateScreen() {
   const push = useToastStore((s) => s.push);
+  const role = useAuthStore((s) => s.user?.role);
+  const [organizations, setOrganizations] = useState<OrganizationRecord[]>([]);
+  const superAdmin = role === "super_admin";
+
+  useEffect(() => {
+    if (!superAdmin) return;
+    listOrganizations().then(setOrganizations).catch(() => setOrganizations([]));
+  }, [superAdmin]);
 
   return (
     <AdminShell>
@@ -244,6 +281,10 @@ export function AdminEventCreateScreen() {
         validationSchema={eventCreateSchema}
         onSubmit={async (values, helpers) => {
           try {
+            if (superAdmin && !values.organizationId) {
+              helpers.setStatus("Choose the organization this event belongs to.");
+              return;
+            }
             const event = await createEvent({
               title: values.title,
               venue: values.venue,
@@ -354,13 +395,22 @@ export function AdminEventCreateScreen() {
                 }}
               />
             </Field>
-            <Field
-              label="Organization id"
-              hint="Required when a platform admin is not attached to an organization."
-              error={touched.organizationId ? errors.organizationId : undefined}
-            >
-              <Input name="organizationId" value={values.organizationId} onChange={handleChange} onBlur={handleBlur} />
-            </Field>
+            {superAdmin ? (
+              <Field
+                label="Organization"
+                hint="A platform admin has to choose which organization owns this event."
+                error={touched.organizationId ? errors.organizationId : undefined}
+              >
+                <Select name="organizationId" value={values.organizationId} onChange={handleChange} onBlur={handleBlur}>
+                  <option value="">Choose an organization</option>
+                  {organizations.map((org) => (
+                    <option key={org._id} value={org._id}>
+                      {org.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
             <Field label="Description" error={touched.description ? errors.description : undefined}>
               <Textarea
                 name="description"

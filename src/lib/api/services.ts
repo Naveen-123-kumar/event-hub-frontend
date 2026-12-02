@@ -325,10 +325,11 @@ export async function listEvents(opts?: {
   page?: number;
   sort?: string;
   status?: string;
+  liveOnly?: boolean;
 }) {
   const page = opts?.page ?? 1;
   const limit = 9;
-  const cacheKey = `events:${opts?.q ?? ""}:${opts?.city ?? ""}:${opts?.sort ?? ""}:${opts?.status ?? ""}:${page}`;
+  const cacheKey = `events:${opts?.liveOnly ? "live" : "catalog"}:${opts?.q ?? ""}:${opts?.city ?? ""}:${opts?.sort ?? ""}:${opts?.status ?? ""}:${page}`;
 
   return pageCache.wrap(cacheKey, 30_000, async () => {
     if (await useLiveApi()) {
@@ -337,13 +338,19 @@ export async function listEvents(opts?: {
           params: { q: opts?.q, city: opts?.city, page, limit, sort: opts?.sort, status: opts?.status },
         });
         const rows = (data?.data ?? []) as EventRecord[];
-        if (rows.length && data?.pagination) {
-          return { data: rows, pagination: data.pagination };
+        if (opts?.liveOnly || (rows.length && data?.pagination)) {
+          return {
+            data: rows,
+            pagination: data?.pagination ?? { page, limit, total: rows.length, pages: 1 },
+          };
         }
         if (rows.length) return paginate(rows, page, limit);
-      } catch {
-        /* use catalog below */
+      } catch (error) {
+        if (opts?.liveOnly) throw new Error(axiosMessage(error));
       }
+    }
+    if (opts?.liveOnly) {
+      return { data: [] as EventRecord[], pagination: { page, limit, total: 0, pages: 1 } };
     }
     const filtered = mockEvents.filter((event) => {
       if (opts?.status) {
@@ -399,9 +406,27 @@ export async function getEventTickets(eventId: string) {
   return local;
 }
 
+function requireStoredEvent(id: string) {
+  if (!isMongoId(id)) {
+    throw new Error("This is a sample event. Create one under your organization before changing it.");
+  }
+}
+
+async function liveWrite<T>(request: Promise<{ data: T }>) {
+  try {
+    return await request;
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
 export async function createEvent(input: Partial<EventRecord>) {
   if (await useLiveApi()) {
-    return bffData<EventRecord>(apiClient.post("/events", input));
+    try {
+      return await bffData<EventRecord>(apiClient.post("/events", input));
+    } catch (error) {
+      throw new Error(axiosMessage(error));
+    }
   }
   return { ...mockEvents[0], ...input, _id: `evt_${Date.now()}`, status: "DRAFT" as const };
 }
@@ -414,22 +439,25 @@ export async function updateEvent(id: string, input: Partial<EventRecord>) {
 }
 
 export async function publishEvent(id: string) {
+  requireStoredEvent(id);
   if (await useLiveApi()) {
-    return apiClient.patch(`/events/${id}/publish`);
+    return liveWrite(apiClient.patch(`/events/${id}/publish`));
   }
   return { ok: true };
 }
 
 export async function unpublishEvent(id: string) {
+  requireStoredEvent(id);
   if (await useLiveApi()) {
-    return apiClient.patch(`/events/${id}/unpublish`);
+    return liveWrite(apiClient.patch(`/events/${id}/unpublish`));
   }
   return { ok: true };
 }
 
 export async function setEventStatus(id: string, status: EventRecord["status"]) {
+  requireStoredEvent(id);
   if (await useLiveApi()) {
-    return apiClient.patch(`/events/${id}/status`, { status });
+    return liveWrite(apiClient.patch(`/events/${id}/status`, { status }));
   }
   return { ok: true };
 }
@@ -448,9 +476,14 @@ export async function uploadEventImage(file: File) {
 }
 
 export async function listEventRegistrations(eventId: string) {
-  return bffData<{ title: string; registrations: BookingRecord[] }>(
-    apiClient.get(`/events/${eventId}/registrations`),
-  );
+  requireStoredEvent(eventId);
+  try {
+    return await bffData<{ title: string; registrations: BookingRecord[] }>(
+      apiClient.get(`/events/${eventId}/registrations`),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
 }
 
 export async function listStaffBookings() {
@@ -484,7 +517,7 @@ export async function getOrganizationReport() {
 
 export async function createTicket(eventId: string, input: Partial<TicketRecord>) {
   if (await useLiveApi()) {
-    return apiClient.post(`/tickets/events/${eventId}`, input);
+    return liveWrite(apiClient.post(`/tickets/events/${eventId}`, input));
   }
   return { _id: `tkt_${Date.now()}`, eventId, ...input };
 }
