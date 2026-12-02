@@ -17,8 +17,14 @@ function paginate(items: EventRecord[], page: number, limit: number): Paginated<
   };
 }
 
-function applyFilters(events: EventRecord[], q?: string, city?: string, sort = "startDate") {
-  let next = events.filter((event) => event.status === "PUBLISHED" || event.status === "DRAFT");
+function applyFilters(
+  events: EventRecord[],
+  q?: string,
+  city?: string,
+  sort = "startDate",
+  status?: string,
+) {
+  let next = events.filter((event) => (status ? event.status === status : event.status === "PUBLISHED" || event.status === "DRAFT"));
   const query = q?.trim().toLowerCase();
   if (query) {
     next = next.filter(
@@ -31,9 +37,13 @@ function applyFilters(events: EventRecord[], q?: string, city?: string, sort = "
   if (city) {
     next = next.filter((event) => event.city.toLowerCase() === city.toLowerCase());
   }
+  const descending = sort.startsWith("-");
+  const field = sort.replace(/^-/, "");
   next.sort((a, b) => {
-    if (sort === "title") return a.title.localeCompare(b.title);
-    return new Date(a.startDate).getTime() - new Date(b.startDate).getTime();
+    const direction = descending ? -1 : 1;
+    if (field === "title") return a.title.localeCompare(b.title) * direction;
+    if (field === "city") return a.city.localeCompare(b.city) * direction;
+    return (new Date(a.startDate).getTime() - new Date(b.startDate).getTime()) * direction;
   });
   return next;
 }
@@ -52,6 +62,7 @@ export async function getEventsSsr(opts: {
   city?: string;
   page?: number;
   sort?: string;
+  status?: string;
 }) {
   "use cache";
   cacheLife("minutes");
@@ -62,19 +73,20 @@ export async function getEventsSsr(opts: {
   if (opts.q) qs.set("q", opts.q);
   if (opts.city) qs.set("city", opts.city);
   if (opts.sort) qs.set("sort", opts.sort);
+  if (opts.status) qs.set("status", opts.status);
 
   try {
     const json = await fetchJson(`/api/events?${qs.toString()}`);
     const rows = catalogIfEmpty(
       Array.isArray(json.data) ? json.data.map(normalizeEvent) : [],
-      applyFilters(mockEvents, opts.q, opts.city, opts.sort),
+      applyFilters(mockEvents, opts.q, opts.city, opts.sort, opts.status),
     );
     if (json.pagination && Array.isArray(json.data) && json.data.length > 0) {
       return { data: rows, pagination: json.pagination as Paginated<EventRecord>["pagination"] };
     }
     return paginate(rows, page, 9);
   } catch {
-    return paginate(applyFilters(mockEvents, opts.q, opts.city, opts.sort), page, 9);
+    return paginate(applyFilters(mockEvents, opts.q, opts.city, opts.sort, opts.status), page, 9);
   }
 }
 

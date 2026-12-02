@@ -11,12 +11,21 @@ import {
   Ticket,
   Users,
 } from "lucide-react";
+import { Building2, UserRoundCog } from "lucide-react";
 import { Suspense } from "react";
 import { cn } from "@/lib/cn";
+import { useAuthStore } from "@/stores/auth-store";
 import { RequireAuth } from "./require-auth";
 
-const nav = [
+const nav: {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  roles?: string[];
+}[] = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/admin/organizations", label: "Organizations", icon: Building2, roles: ["super_admin", "organization_admin"] },
+  { href: "/admin/team", label: "Team", icon: UserRoundCog, roles: ["super_admin", "organization_admin"] },
   { href: "/admin/events", label: "Events", icon: CalendarDays },
   { href: "/admin/bookings", label: "Bookings", icon: Ticket },
   { href: "/admin/customers", label: "Customers", icon: Users },
@@ -45,9 +54,11 @@ export function AdminShell({ children }: { children: import("react").ReactNode }
 
 function AdminNav() {
   const pathname = usePathname();
+  const role = useAuthStore((s) => s.user?.role);
+  const visible = nav.filter((item) => !item.roles || (role && item.roles.includes(role)));
   return (
     <nav className="flex gap-2 overflow-x-auto pb-2 lg:grid lg:gap-1 lg:overflow-visible">
-      {nav.map((item) => {
+      {visible.map((item) => {
         const active =
           item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
         return (

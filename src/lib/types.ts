@@ -9,6 +9,8 @@ export type EventStatus = "DRAFT" | "PUBLISHED" | "CANCELLED" | "COMPLETED";
 export type TicketStatus = "ACTIVE" | "INACTIVE";
 export type BookingStatus =
   | "PENDING"
+  | "RESERVED"
+  | "PAYMENT_PENDING"
   | "CONFIRMED"
   | "CANCELLED"
   | "FAILED"
@@ -98,11 +100,22 @@ export interface PaymentRecord {
   createdAt: string;
 }
 
+export interface OrganizationRecord {
+  _id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  email?: string;
+  phone?: string;
+  logo?: string;
+  status: "active" | "inactive";
+}
+
 export interface UserRecord {
   id: string;
   email: string;
   role: UserRole;
-  organizationId?: string | null;
+  organizationId?: string | { _id: string; name?: string } | null;
   isEmailVerified: boolean;
   createdAt: string;
 }

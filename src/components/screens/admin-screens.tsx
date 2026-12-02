@@ -19,7 +19,14 @@ import {
   listNotifications,
   listPayments,
   listUsers,
+  getOrganizationReport,
+  getPlatformReport,
+  listEventRegistrations,
+  listStaffBookings,
   publishEvent,
+  setEventStatus,
+  unpublishEvent,
+  uploadEventImage,
 } from "@/lib/api/services";
 import { DismissButton } from "@/components/ui/dismiss-button";
 import { formatCurrency, formatDateTime } from "@/lib/format";
@@ -35,21 +42,47 @@ const AnalyticsCharts = dynamic(
 );
 
 export function AdminDashboardScreen() {
-  const gmv = mockPayments
-    .filter((payment) => payment.status === "success")
-    .reduce((sum, payment) => sum + payment.amount, 0);
-  const held = mockBookings.filter((booking) => booking.status === "PENDING").length;
-  const settled = mockPayments.filter((payment) => payment.status === "success").length;
-  const successRate =
-    mockPayments.length === 0 ? 0 : Math.round((settled / mockPayments.length) * 100);
+  const [report, setReport] = useState<{
+    revenue: number;
+    openHolds: number;
+    confirmedBookings: number;
+    bookings: number;
+    publishedEvents: number;
+  } | null>(null);
+
+  useEffect(() => {
+    getPlatformReport()
+      .then(setReport)
+      .catch(() =>
+        getOrganizationReport()
+          .then(setReport)
+          .catch(() => setReport(null)),
+      );
+  }, []);
+
+  const gmv = report
+    ? report.revenue
+    : mockPayments
+        .filter((payment) => payment.status === "success")
+        .reduce((sum, payment) => sum + payment.amount, 0);
+  const held = report
+    ? report.openHolds
+    : mockBookings.filter((booking) => booking.status === "PENDING" || booking.status === "RESERVED").length;
+  const settled = report
+    ? report.confirmedBookings
+    : mockPayments.filter((payment) => payment.status === "success").length;
+  const paymentCount = report ? report.bookings : mockPayments.length;
+  const successRate = paymentCount === 0 ? 0 : Math.round((settled / paymentCount) * 100);
   const alerts = mockNotifications.filter((item) => !item.read).length;
-  const liveEvents = mockEvents.filter((event) => event.status === "PUBLISHED").length;
+  const liveEvents = report
+    ? report.publishedEvents
+    : mockEvents.filter((event) => event.status === "PUBLISHED").length;
 
   return (
     <AdminShell>
       <h1 className="font-display text-4xl">Dashboard</h1>
       <p className="mt-2 text-sm text-ink/55">
-        Figures come from this app&apos;s catalog when reports APIs are empty · {liveEvents} live events
+        {report ? "Live platform figures" : "Catalog figures, used when the report API is empty"} · {liveEvents} live events
       </p>
       <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Settled GMV" value={formatCurrency(gmv)} />
@@ -75,10 +108,14 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 export function AdminEventsScreen() {
   const [events, setEvents] = useState<EventRecord[]>([]);
+  const [registrations, setRegistrations] = useState<BookingRecord[]>([]);
   const push = useToastStore((s) => s.push);
+  const reload = () => {
+    listEvents({ page: 1 }).then((res) => setEvents(res.data));
+  };
 
   useEffect(() => {
-    listEvents({ page: 1 }).then((res) => setEvents(res.data));
+    reload();
   }, []);
 
   return (
@@ -108,24 +145,75 @@ export function AdminEventsScreen() {
                   <Badge tone={event.status === "PUBLISHED" ? "ok" : "warn"}>{event.status}</Badge>
                 </td>
                 <td className="px-4 py-3 text-right">
-                  {event.status === "DRAFT" ? (
+                  <div className="flex justify-end gap-2">
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant="ghost"
                       onClick={async () => {
-                        await publishEvent(event._id);
-                        push({ title: "Published" });
+                        const data = await listEventRegistrations(event._id);
+                        setRegistrations(data.registrations ?? []);
+                        push({ title: "Registrations", description: `${data.registrations?.length ?? 0} for ${event.title}` });
                       }}
                     >
-                      Publish
+                      Registrations
                     </Button>
-                  ) : null}
+                    {event.status === "DRAFT" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          await publishEvent(event._id);
+                          push({ title: "Published" });
+                          reload();
+                        }}
+                      >
+                        Publish
+                      </Button>
+                    ) : null}
+                    {event.status === "PUBLISHED" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          await unpublishEvent(event._id);
+                          push({ title: "Unpublished" });
+                          reload();
+                        }}
+                      >
+                        Unpublish
+                      </Button>
+                    ) : null}
+                    {event.status === "PUBLISHED" ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          await setEventStatus(event._id, "CANCELLED");
+                          push({ title: "Event cancelled" });
+                          reload();
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    ) : null}
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {registrations.length ? (
+        <div className="mt-6 grid gap-2">
+          <h2 className="font-display text-2xl">Registrations</h2>
+          {registrations.map((row) => (
+            <Card key={row._id} className="flex items-center justify-between p-4 text-sm">
+              <span>{row.bookingNumber}</span>
+              <Badge>{row.status}</Badge>
+            </Card>
+          ))}
+        </div>
+      ) : null}
     </AdminShell>
   );
 }
@@ -143,6 +231,15 @@ export function AdminEventCreateScreen() {
           city: "Hyderabad",
           capacity: 200,
           description: "",
+          startAt: "",
+          endAt: "",
+          ticketName: "GA",
+          price: 999,
+          ticketQuantity: 100,
+          saleStart: "",
+          saleEnd: "",
+          imageUrl: "",
+          organizationId: "",
         }}
         validationSchema={eventCreateSchema}
         onSubmit={async (values, helpers) => {
@@ -151,17 +248,19 @@ export function AdminEventCreateScreen() {
               title: values.title,
               venue: values.venue,
               city: values.city,
-              capacity: values.capacity,
+              capacity: Number(values.capacity),
               description: values.description,
-              startDate: new Date(Date.now() + 86400000 * 14).toISOString(),
-              endDate: new Date(Date.now() + 86400000 * 14 + 10800000).toISOString(),
+              startDate: new Date(values.startAt).toISOString(),
+              endDate: new Date(values.endAt).toISOString(),
+              imageUrl: values.imageUrl || undefined,
+              ...(values.organizationId ? { organizationId: values.organizationId } : {}),
             });
             await createTicket(event._id, {
-              name: "GA",
-              price: 999,
-              quantity: values.capacity,
-              saleStartDate: new Date().toISOString(),
-              saleEndDate: new Date(Date.now() + 86400000 * 13).toISOString(),
+              name: values.ticketName,
+              price: Number(values.price),
+              quantity: Number(values.ticketQuantity),
+              saleStartDate: new Date(values.saleStart).toISOString(),
+              saleEndDate: new Date(values.saleEnd).toISOString(),
             });
             helpers.resetForm();
             push({ title: "Draft saved", description: "Add tickets, then publish." });
@@ -172,7 +271,7 @@ export function AdminEventCreateScreen() {
           }
         }}
       >
-        {({ values, errors, touched, handleChange, handleBlur, isSubmitting, status }) => (
+        {({ values, errors, touched, handleChange, handleBlur, isSubmitting, status, setFieldValue }) => (
           <Form className="mt-6 grid max-w-xl gap-4" noValidate>
             <Field label="Title" error={touched.title ? errors.title : undefined}>
               <Input
@@ -211,6 +310,57 @@ export function AdminEventCreateScreen() {
                 aria-invalid={Boolean(touched.capacity && errors.capacity)}
               />
             </Field>
+            <Field label="Starts" error={touched.startAt ? errors.startAt : undefined}>
+              <Input name="startAt" type="datetime-local" value={values.startAt} onChange={handleChange} onBlur={handleBlur} />
+            </Field>
+            <Field label="Ends" error={touched.endAt ? errors.endAt : undefined}>
+              <Input name="endAt" type="datetime-local" value={values.endAt} onChange={handleChange} onBlur={handleBlur} />
+            </Field>
+            <Field label="Ticket name" error={touched.ticketName ? errors.ticketName : undefined}>
+              <Input name="ticketName" value={values.ticketName} onChange={handleChange} onBlur={handleBlur} />
+            </Field>
+            <Field label="Ticket price" error={touched.price ? errors.price : undefined}>
+              <Input name="price" type="number" value={values.price} onChange={handleChange} onBlur={handleBlur} />
+            </Field>
+            <Field label="Ticket quantity" error={touched.ticketQuantity ? errors.ticketQuantity : undefined}>
+              <Input name="ticketQuantity" type="number" value={values.ticketQuantity} onChange={handleChange} onBlur={handleBlur} />
+            </Field>
+            <Field label="Booking opens" error={touched.saleStart ? errors.saleStart : undefined}>
+              <Input name="saleStart" type="datetime-local" value={values.saleStart} onChange={handleChange} onBlur={handleBlur} />
+            </Field>
+            <Field label="Booking closes" error={touched.saleEnd ? errors.saleEnd : undefined}>
+              <Input name="saleEnd" type="datetime-local" value={values.saleEnd} onChange={handleChange} onBlur={handleBlur} />
+            </Field>
+            <Field label="Event image" hint="Uploaded to S3 when storage is configured.">
+              <Input
+                name="image"
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                onChange={async (event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (!file) return;
+                  try {
+                    const imageUrl = await uploadEventImage(file);
+                    setFieldValue("imageUrl", imageUrl);
+                    push({ title: "Image uploaded" });
+                  } catch (error) {
+                    setFieldValue("imageUrl", "");
+                    push({
+                      title: "Image was not uploaded",
+                      description: error instanceof Error ? error.message : "Storage is not configured",
+                      tone: "err",
+                    });
+                  }
+                }}
+              />
+            </Field>
+            <Field
+              label="Organization id"
+              hint="Required when a platform admin is not attached to an organization."
+              error={touched.organizationId ? errors.organizationId : undefined}
+            >
+              <Input name="organizationId" value={values.organizationId} onChange={handleChange} onBlur={handleBlur} />
+            </Field>
             <Field label="Description" error={touched.description ? errors.description : undefined}>
               <Textarea
                 name="description"
@@ -234,7 +384,9 @@ export function AdminEventCreateScreen() {
 export function AdminBookingsScreen() {
   const [rows, setRows] = useState<BookingRecord[]>([]);
   useEffect(() => {
-    listMyBookings().then(setRows);
+    listStaffBookings()
+      .then(setRows)
+      .catch(() => listMyBookings().then(setRows));
   }, []);
   return (
     <AdminShell>

@@ -17,6 +17,61 @@ import { createIdempotencyKey } from "@/lib/idempotency";
 import { useCartStore } from "@/stores/cart-store";
 import { useToastStore } from "@/stores/toast-store";
 
+type RazorpaySuccess = {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+};
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: {
+      key: string;
+      order_id: string;
+      amount?: number;
+      currency?: string;
+      handler: (response: RazorpaySuccess) => void;
+      modal?: { ondismiss?: () => void };
+    }) => { open: () => void };
+  }
+}
+
+function loadRazorpay() {
+  if (typeof window === "undefined") return Promise.reject(new Error("Payment provider is not configured"));
+  if (window.Razorpay) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("Could not load Razorpay"));
+    document.body.appendChild(script);
+  });
+}
+
+function payWithRazorpay(order: {
+  keyId?: string;
+  razorpayOrderId?: string;
+  amountPaise?: number;
+  currency?: string;
+}) {
+  return new Promise<RazorpaySuccess>((resolve, reject) => {
+    const RazorpayCheckout = window.Razorpay;
+    if (!RazorpayCheckout || !order.keyId || !order.razorpayOrderId) {
+      reject(new Error("Payment provider is not configured"));
+      return;
+    }
+    const checkout = new RazorpayCheckout({
+      key: order.keyId,
+      order_id: order.razorpayOrderId,
+      amount: order.amountPaise,
+      currency: order.currency ?? "INR",
+      handler: (response: RazorpaySuccess) => resolve(response),
+      modal: { ondismiss: () => reject(new Error("Payment cancelled")) },
+    });
+    checkout.open();
+  });
+}
+
 export function CheckoutScreen() {
   const items = useCartStore((s) => s.items);
   const setBookingId = useCartStore((s) => s.setBookingId);
@@ -142,16 +197,21 @@ export function PaymentScreen() {
                 const order = (await createPayment(bookingId, key, values.method)) as {
                   duplicate?: boolean;
                   razorpayOrderId?: string;
+                  keyId?: string;
+                  amountPaise?: number;
+                  currency?: string;
                 };
                 if (order.duplicate) {
                   push({ title: "Duplicate Pay Now blocked", description: "Idempotency key reused." });
                   return;
                 }
+                await loadRazorpay();
+                const paid = await payWithRazorpay(order);
                 await verifyPayment({
                   bookingId,
-                  razorpay_order_id: String(order.razorpayOrderId ?? "order_demo"),
-                  razorpay_payment_id: `pay_${key.slice(-6)}`,
-                  razorpay_signature: "demo_ok",
+                  razorpay_order_id: paid.razorpay_order_id,
+                  razorpay_payment_id: paid.razorpay_payment_id,
+                  razorpay_signature: paid.razorpay_signature,
                 });
                 helpers.resetForm();
                 router.push(`/confirmation/${bookingId || "bkg_1"}`);

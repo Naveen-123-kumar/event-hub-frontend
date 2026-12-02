@@ -23,6 +23,10 @@ export function mapBffPathToBackend(segments: string[]) {
       return `/api/bookings${suffix}`;
     case "payments":
       return `/api/payments${suffix}`;
+    case "reports":
+      return `/api/reports${suffix}`;
+    case "support":
+      return `/api/support${suffix}`;
     default:
       return `/api/${segments.join("/")}`;
   }

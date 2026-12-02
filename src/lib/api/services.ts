@@ -22,6 +22,7 @@ import type {
   Paginated,
   PaymentRecord,
   TicketRecord,
+  OrganizationRecord,
   UserRecord,
 } from "../types";
 import { apiClient, axiosMessage } from "@/lib/http/axios-client";
@@ -198,6 +199,96 @@ export async function resetPasswordRequest(token: string, password: string) {
   }
 }
 
+function asOrganization(row: OrganizationRecord & { id?: string }): OrganizationRecord {
+  return { ...row, _id: row._id ?? row.id ?? "" };
+}
+
+export async function listOrganizations() {
+  try {
+    const { data } = await apiClient.get("/organizations");
+    const rows = (data?.data ?? []) as Array<OrganizationRecord & { id?: string }>;
+    return rows.map(asOrganization);
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function getOrganization(id: string) {
+  try {
+    return asOrganization(
+      await bffData<OrganizationRecord & { id?: string }>(apiClient.get(`/organizations/${id}`)),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function createOrganization(input: {
+  name: string;
+  slug: string;
+  description?: string;
+  email?: string;
+  phone?: string;
+  logo?: string;
+}) {
+  try {
+    return asOrganization(
+      await bffData<OrganizationRecord & { id?: string }>(apiClient.post("/organizations", input)),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updateOrganization(
+  id: string,
+  input: Partial<Pick<OrganizationRecord, "name" | "slug" | "description" | "email" | "phone" | "logo" | "status">>,
+) {
+  try {
+    return asOrganization(
+      await bffData<OrganizationRecord & { id?: string }>(apiClient.patch(`/organizations/${id}`, input)),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function deleteOrganization(id: string) {
+  try {
+    return await apiClient.delete(`/organizations/${id}`);
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function createOrganizationAdmin(input: {
+  email: string;
+  password: string;
+  organizationId: string;
+}) {
+  try {
+    return await bffData<UserRecord>(apiClient.post("/users/organization-admin", input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function assignUserRole(userId: string, role: UserRecord["role"]) {
+  try {
+    return await apiClient.patch(`/users/${userId}/role`, { role });
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updateUserOrganization(userId: string, organizationId: string | null) {
+  try {
+    return await apiClient.patch(`/users/${userId}`, { organizationId });
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
 export async function deleteUserRequest(userId: string) {
   if (!(await useLiveApi())) {
     const index = mockUsers.findIndex((user) => user.id === userId);
@@ -228,16 +319,22 @@ export function oauthUrl(provider: "google" | "linkedin") {
   return `${api}/api/auth/${provider}`;
 }
 
-export async function listEvents(opts?: { q?: string; city?: string; page?: number }) {
+export async function listEvents(opts?: {
+  q?: string;
+  city?: string;
+  page?: number;
+  sort?: string;
+  status?: string;
+}) {
   const page = opts?.page ?? 1;
   const limit = 9;
-  const cacheKey = `events:${opts?.q ?? ""}:${opts?.city ?? ""}:${page}`;
+  const cacheKey = `events:${opts?.q ?? ""}:${opts?.city ?? ""}:${opts?.sort ?? ""}:${opts?.status ?? ""}:${page}`;
 
   return pageCache.wrap(cacheKey, 30_000, async () => {
     if (await useLiveApi()) {
       try {
         const { data } = await apiClient.get("/events", {
-          params: { q: opts?.q, city: opts?.city, page, limit },
+          params: { q: opts?.q, city: opts?.city, page, limit, sort: opts?.sort, status: opts?.status },
         });
         const rows = (data?.data ?? []) as EventRecord[];
         if (rows.length && data?.pagination) {
@@ -249,7 +346,11 @@ export async function listEvents(opts?: { q?: string; city?: string; page?: numb
       }
     }
     const filtered = mockEvents.filter((event) => {
-      if (event.status !== "PUBLISHED" && event.status !== "DRAFT") return false;
+      if (opts?.status) {
+        if (event.status !== opts.status) return false;
+      } else if (event.status !== "PUBLISHED" && event.status !== "DRAFT") {
+        return false;
+      }
       const q = opts?.q?.toLowerCase();
       const city = opts?.city?.toLowerCase();
       const matchQ =
@@ -258,6 +359,14 @@ export async function listEvents(opts?: { q?: string; city?: string; page?: numb
         event.city.toLowerCase().includes(q);
       const matchCity = !city || event.city.toLowerCase() === city;
       return matchQ && matchCity;
+    });
+    const descending = opts?.sort?.startsWith("-");
+    const field = (opts?.sort ?? "startDate").replace(/^-/, "");
+    filtered.sort((a, b) => {
+      const direction = descending ? -1 : 1;
+      if (field === "title") return a.title.localeCompare(b.title) * direction;
+      if (field === "city") return a.city.localeCompare(b.city) * direction;
+      return (new Date(a.startDate).getTime() - new Date(b.startDate).getTime()) * direction;
     });
     return paginate(filtered, page, limit);
   });
@@ -309,6 +418,68 @@ export async function publishEvent(id: string) {
     return apiClient.patch(`/events/${id}/publish`);
   }
   return { ok: true };
+}
+
+export async function unpublishEvent(id: string) {
+  if (await useLiveApi()) {
+    return apiClient.patch(`/events/${id}/unpublish`);
+  }
+  return { ok: true };
+}
+
+export async function setEventStatus(id: string, status: EventRecord["status"]) {
+  if (await useLiveApi()) {
+    return apiClient.patch(`/events/${id}/status`, { status });
+  }
+  return { ok: true };
+}
+
+export async function uploadEventImage(file: File) {
+  const prepared = await bffData<{ uploadUrl: string; imageUrl: string; contentType: string }>(
+    apiClient.post("/events/uploads", { fileName: file.name, contentType: file.type }),
+  );
+  const uploaded = await fetch(prepared.uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": prepared.contentType || file.type },
+    body: file,
+  });
+  if (!uploaded.ok) throw new Error("Image upload failed");
+  return prepared.imageUrl;
+}
+
+export async function listEventRegistrations(eventId: string) {
+  return bffData<{ title: string; registrations: BookingRecord[] }>(
+    apiClient.get(`/events/${eventId}/registrations`),
+  );
+}
+
+export async function listStaffBookings() {
+  const { data } = await apiClient.get("/bookings");
+  return (data?.data ?? []) as BookingRecord[];
+}
+
+export async function getPlatformReport() {
+  return bffData<{
+    organizations: number;
+    users: number;
+    events: number;
+    publishedEvents: number;
+    bookings: number;
+    revenue: number;
+    confirmedBookings: number;
+    openHolds: number;
+  }>(apiClient.get("/reports/platform"));
+}
+
+export async function getOrganizationReport() {
+  return bffData<{
+    events: number;
+    publishedEvents: number;
+    bookings: number;
+    revenue: number;
+    confirmedBookings: number;
+    openHolds: number;
+  }>(apiClient.get("/reports/organization"));
 }
 
 export async function createTicket(eventId: string, input: Partial<TicketRecord>) {
@@ -383,24 +554,23 @@ export async function createPayment(
   if (duplicate) {
     return { duplicate: true, key, message: "Payment already in progress" };
   }
-  if (await useLiveApi()) {
+  if (isMongoId(bookingId) && (await useLiveApi())) {
     try {
       const { data } = await apiClient.post(
         "/payments/create",
         { bookingId, idempotencyKey: key, paymentMethod },
         { headers: { "Idempotency-Key": key } },
       );
-      const payload = (data?.data ?? data) as { razorpayOrderId?: string; amount?: number };
-      return { duplicate: false, key, paymentMethod, ...payload };
-    } catch {
-      return {
-        duplicate: false,
-        key,
-        razorpayOrderId: `order_${key.slice(-8)}`,
-        amount: 0,
-        stub: true,
-        paymentMethod,
+      const payload = (data?.data ?? data) as {
+        razorpayOrderId?: string;
+        amount?: number;
+        amountPaise?: number;
+        currency?: string;
+        keyId?: string;
       };
+      return { duplicate: false, key, paymentMethod, ...payload };
+    } catch (error) {
+      throw new Error(axiosMessage(error));
     }
   }
   return {
@@ -418,11 +588,11 @@ export async function verifyPayment(payload: {
   razorpay_payment_id: string;
   razorpay_signature: string;
 }) {
-  if (await useLiveApi()) {
+  if (isMongoId(payload.bookingId) && (await useLiveApi())) {
     try {
       return await apiClient.post("/payments/verify", payload);
-    } catch {
-      /* fall through to local confirm */
+    } catch (error) {
+      throw new Error(axiosMessage(error));
     }
   }
   const booking = mockBookings.find((item) => item._id === payload.bookingId);

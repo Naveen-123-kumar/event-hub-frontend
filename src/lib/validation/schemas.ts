@@ -52,6 +52,36 @@ export const eventCreateSchema = Yup.object({
     .required("Capacity is required")
     .min(1, "Capacity must be at least 1"),
   description: Yup.string().trim().required("Description is required").min(10, "Description must be at least 10 characters"),
+  startAt: Yup.string().required("Start date is required"),
+  endAt: Yup.string()
+    .required("End date is required")
+    .test("after-start", "End must be after the start", function (value) {
+      if (!value || !this.parent.startAt) return true;
+      return new Date(value).getTime() > new Date(this.parent.startAt).getTime();
+    }),
+  ticketName: Yup.string().trim().required("Ticket name is required").min(2, "Ticket name is required"),
+  price: Yup.number().typeError("Price must be a number").required("Price is required").min(0, "Price cannot be negative"),
+  ticketQuantity: Yup.number()
+    .typeError("Quantity must be a number")
+    .required("Quantity is required")
+    .integer("Quantity must be a whole number")
+    .min(1, "Quantity must be at least 1")
+    .test("within-capacity", "Quantity cannot exceed capacity", function (value) {
+      if (value == null || this.parent.capacity == null) return true;
+      return value <= Number(this.parent.capacity);
+    }),
+  saleStart: Yup.string().required("Sale start is required"),
+  saleEnd: Yup.string()
+    .required("Sale end is required")
+    .test("sale-window", "Sale end must be after the sale start and before the event starts", function (value) {
+      if (!value || !this.parent.saleStart || !this.parent.startAt) return true;
+      const end = new Date(value).getTime();
+      return end > new Date(this.parent.saleStart).getTime() && end < new Date(this.parent.startAt).getTime();
+    }),
+  imageUrl: Yup.string()
+    .trim()
+    .test("url", "Image address must be a URL", (value) => !value || /^https?:\/\//.test(value)),
+  organizationId: Yup.string().trim().optional(),
 });
 
 export const paymentSchema = Yup.object({

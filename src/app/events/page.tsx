@@ -1,11 +1,9 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import { EventCatalogue } from "@/components/events/event-catalogue";
 import { EventFilters } from "@/components/events/event-filters";
-import { EventGrid } from "@/components/events/event-grid";
-import { EventPagination } from "@/components/events/event-pagination";
 import { RequireAuth } from "@/components/layout/require-auth";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getEventsSsr } from "@/lib/server/events";
 
 export const metadata: Metadata = {
   title: "Events",
@@ -13,7 +11,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/events" },
 };
 
-export default function Page({ searchParams }: PageProps<"/events">) {
+export default function Page() {
   return (
     <RequireAuth>
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
@@ -36,37 +34,10 @@ export default function Page({ searchParams }: PageProps<"/events">) {
               </div>
             }
           >
-            <EventResults searchParams={searchParams} />
+            <EventCatalogue />
           </Suspense>
         </div>
       </div>
     </RequireAuth>
-  );
-}
-
-async function EventResults({
-  searchParams,
-}: Pick<PageProps<"/events">, "searchParams">) {
-  const params = await searchParams;
-  const q = typeof params.q === "string" ? params.q : undefined;
-  const city = typeof params.city === "string" ? params.city : undefined;
-  const sort = typeof params.sort === "string" ? params.sort : undefined;
-  const page = Number(params.page ?? 1) || 1;
-
-  const listed = await getEventsSsr({ q, city, page, sort });
-  const query = new URLSearchParams();
-  if (q) query.set("q", q);
-  if (city) query.set("city", city);
-  if (sort) query.set("sort", sort);
-
-  return (
-    <>
-      <EventGrid events={listed.data} />
-      <EventPagination
-        page={listed.pagination.page}
-        pages={listed.pagination.pages}
-        query={query.toString()}
-      />
-    </>
   );
 }
