@@ -30,7 +30,7 @@ export default async function Page() {
         <div className="relative mx-auto grid min-h-[72vh] max-w-7xl content-end gap-6 px-4 py-16 sm:px-6 lg:grid-cols-[1.2fr_0.8fr] lg:content-center lg:px-8">
           <div className="text-parchment">
             <p className="text-xs uppercase tracking-[0.28em] text-rust">ISR hero · SSR rail</p>
-            <h1 className="mt-3 max-w-xl font-display text-5xl leading-[0.95] sm:text-6xl lg:text-7xl">
+            <h1 className="mt-3 max-w-xl font-display text-4xl leading-[0.95] sm:text-6xl lg:text-7xl">
               {banner?.title ?? "Tickets that still feel like a night out."}
             </h1>
             <p className="mt-4 max-w-md text-parchment/75">
@@ -57,7 +57,7 @@ export default async function Page() {
         </div>
       </section>
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
-        <div className="mb-8 flex items-end justify-between gap-4">
+        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-xs uppercase tracking-[0.2em] text-rust">This month</p>
             <h2 className="font-display text-4xl">On the board</h2>

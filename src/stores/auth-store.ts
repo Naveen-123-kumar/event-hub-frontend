@@ -23,7 +23,7 @@ function userFromToken(accessToken: string, email?: string): AuthUser | null {
     id: payload.userId,
     role: payload.role as UserRole,
     organizationId: payload.organizationId,
-    email: email ?? payload.email ?? "signed-in@eventhub",
+    email: email ?? payload.email ?? tokenStore.getEmail() ?? "",
   };
 }
 
@@ -37,14 +37,14 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
   login: async (email, password) => {
     const tokens = await loginRequest(email, password);
-    tokenStore.setTokens(tokens.accessToken, tokens.refreshToken);
+    tokenStore.setTokens(tokens.accessToken, tokens.refreshToken, email);
     const user = userFromToken(tokens.accessToken, email);
     if (!user) throw new Error("Could not read session");
     set({ user, hydrated: true });
     return user;
   },
   setSession: (accessToken, refreshToken, email) => {
-    tokenStore.setTokens(accessToken, refreshToken);
+    tokenStore.setTokens(accessToken, refreshToken, email);
     const user = userFromToken(accessToken, email);
     set({ user, hydrated: true });
     return user;

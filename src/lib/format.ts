@@ -1,3 +1,5 @@
+const timeZone = "Asia/Kolkata";
+
 export function formatCurrency(amount: number, currency = "INR") {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -12,6 +14,7 @@ export function formatDate(value: string | Date) {
     day: "numeric",
     month: "short",
     year: "numeric",
+    timeZone,
   }).format(new Date(value));
 }
 
@@ -22,6 +25,7 @@ export function formatDateTime(value: string | Date) {
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone,
   }).format(new Date(value));
 }
 

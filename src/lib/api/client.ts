@@ -11,27 +11,51 @@ export class ApiError extends Error {
   }
 }
 
-function readToken(key: string) {
+const ACCESS_KEY = "eh_access";
+const REFRESH_KEY = "eh_refresh";
+const EMAIL_KEY = "eh_email";
+
+function browserStorage(): Storage | null {
   if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(key);
+  return window.sessionStorage;
+}
+
+/** Drop leftover localStorage sessions so a new visit is signed out. */
+function dropPersistedLogin() {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(ACCESS_KEY);
+  window.localStorage.removeItem(REFRESH_KEY);
+  window.localStorage.removeItem(EMAIL_KEY);
+}
+
+dropPersistedLogin();
+
+function readToken(key: string) {
+  return browserStorage()?.getItem(key) ?? null;
 }
 
 function writeToken(key: string, value: string | null) {
-  if (typeof window === "undefined") return;
-  if (value) window.localStorage.setItem(key, value);
-  else window.localStorage.removeItem(key);
+  const storage = browserStorage();
+  if (!storage) return;
+  if (value) storage.setItem(key, value);
+  else storage.removeItem(key);
 }
 
 export const tokenStore = {
-  getAccess: () => readToken("eh_access"),
-  getRefresh: () => readToken("eh_refresh"),
-  setTokens: (access: string, refresh: string) => {
-    writeToken("eh_access", access);
-    writeToken("eh_refresh", refresh);
+  getAccess: () => readToken(ACCESS_KEY),
+  getRefresh: () => readToken(REFRESH_KEY),
+  getEmail: () => readToken(EMAIL_KEY),
+  setTokens: (access: string, refresh: string, email?: string) => {
+    dropPersistedLogin();
+    writeToken(ACCESS_KEY, access);
+    writeToken(REFRESH_KEY, refresh);
+    if (email) writeToken(EMAIL_KEY, email);
   },
   clear: () => {
-    writeToken("eh_access", null);
-    writeToken("eh_refresh", null);
+    writeToken(ACCESS_KEY, null);
+    writeToken(REFRESH_KEY, null);
+    writeToken(EMAIL_KEY, null);
+    dropPersistedLogin();
   },
 };
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, EyeOff } from "lucide-react";
+import { ChevronDown, Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/cn";
 import type {
@@ -99,12 +99,15 @@ export function Select({
   ...props
 }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select
-      className={cn(
-        "h-11 w-full rounded-xl border border-ink/12 bg-white/80 px-3 text-sm text-ink outline-none focus:border-rust/40 focus:ring-2 focus:ring-rust/30",
-        className,
-      )}
-      {...props}
-    />
+    <div className={cn("relative w-full min-w-0", className)}>
+      <select
+        className="h-11 w-full appearance-none rounded-xl border border-ink/12 bg-white/80 pl-3 pr-11 text-sm text-ink outline-none focus:border-rust/40 focus:ring-2 focus:ring-rust/30"
+        {...props}
+      />
+      <ChevronDown
+        aria-hidden
+        className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink/45"
+      />
+    </div>
   );
 }

@@ -39,7 +39,7 @@ export function NotificationsScreen() {
           ) : null}
           {items.map((item) => (
             <Card key={item.id} className="p-5">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{item.title}</p>
                   <p className="mt-1 text-sm text-ink/65">{item.body}</p>
@@ -161,7 +161,7 @@ function Row({ label, value }: { label: string; value?: string }) {
   return (
     <div>
       <p className="text-xs uppercase tracking-[0.16em] text-ink/45">{label}</p>
-      <p className="text-sm">{value}</p>
+      <p className="break-all text-sm">{value}</p>
     </div>
   );
 }

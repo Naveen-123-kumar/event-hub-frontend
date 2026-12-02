@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { RequireAuth } from "@/components/layout/require-auth";
 import { EventDetailScreen } from "@/components/screens/events-screens";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getEventSsr, getPublishedEventsForSitemap } from "@/lib/server/events";
@@ -40,12 +41,12 @@ async function EventDetail({ params }: Pick<PageProps<"/events/[id]">, "params">
   if (!event) notFound();
 
   return (
-    <>
+    <RequireAuth>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(eventJsonLd(event)) }}
       />
       <EventDetailScreen initialEvent={event} />
-    </>
+    </RequireAuth>
   );
 }

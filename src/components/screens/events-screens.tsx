@@ -169,7 +169,7 @@ export function EventDetailScreen({ initialEvent }: { initialEvent?: EventRecord
                     <p className="text-xs text-ink/45">{ticket.availableQuantity} left</p>
                   </div>
                   <Select
-                    className="w-20"
+                    className="w-24 shrink-0"
                     value={String(qty[ticket._id] ?? 0)}
                     onChange={(e) =>
                       setQty((prev) => ({ ...prev, [ticket._id]: Number(e.target.value) }))

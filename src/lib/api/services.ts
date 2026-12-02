@@ -52,6 +52,35 @@ async function bffData<T>(promise: Promise<{ data: Envelope<T> | T }>): Promise<
 
 type Envelope<T> = { success?: boolean; message?: string; data: T };
 
+/** Catalog rows use ids like `evt_sunrise`. Live booking routes require a Mongo ObjectId. */
+function isMongoId(id: string | undefined) {
+  return Boolean(id && /^[a-f\d]{24}$/i.test(id));
+}
+
+function holdCatalogBooking(eventId: string, items: CartItem[]): BookingRecord {
+  const booking: BookingRecord = {
+    _id: `bkg_${Date.now()}`,
+    bookingNumber: `BK-${Date.now()}-11`,
+    userId: "usr_customer",
+    eventId,
+    eventTitle: items[0]?.eventTitle,
+    items: items.map((item) => ({
+      ticketId: item.ticketId,
+      ticketName: item.ticketName,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      totalPrice: lineTotal(item.quantity, item.unitPrice),
+    })),
+    totalAmount: bookingTotal(items),
+    status: "PENDING",
+    paymentStatus: "PENDING",
+    expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+  mockBookings.unshift(booking);
+  return booking;
+}
+
 export async function loginRequest(email: string, password: string) {
   if (!(await useLiveApi())) {
     if (password.length < 8) throw new Error("Invalid email or password");
@@ -268,30 +297,15 @@ export async function createBooking(eventId: string, items: CartItem[]) {
     eventId,
     items: items.map((item) => ({ ticketId: item.ticketId, quantity: item.quantity })),
   };
-  if (await useLiveApi()) {
-    return bffData<BookingRecord>(apiClient.post("/bookings", payload));
+  const liveIds = isMongoId(eventId) && items.every((item) => isMongoId(item.ticketId));
+  if (liveIds && (await useLiveApi())) {
+    try {
+      return await bffData<BookingRecord>(apiClient.post("/bookings", payload));
+    } catch (error) {
+      throw new Error(axiosMessage(error));
+    }
   }
-  const booking: BookingRecord = {
-    _id: `bkg_${Date.now()}`,
-    bookingNumber: `BK-${Date.now()}-11`,
-    userId: "usr_customer",
-    eventId,
-    eventTitle: items[0]?.eventTitle,
-    items: items.map((item) => ({
-      ticketId: item.ticketId,
-      ticketName: item.ticketName,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      totalPrice: lineTotal(item.quantity, item.unitPrice),
-    })),
-    totalAmount: bookingTotal(items),
-    status: "PENDING",
-    paymentStatus: "PENDING",
-    expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-    createdAt: new Date().toISOString(),
-  };
-  mockBookings.unshift(booking);
-  return booking;
+  return holdCatalogBooking(eventId, items);
 }
 
 export async function listMyBookings() {
@@ -321,9 +335,15 @@ export async function getBooking(id: string) {
 }
 
 export async function cancelBooking(id: string) {
-  if (await useLiveApi()) {
-    return apiClient.patch(`/bookings/${id}/cancel`);
+  if (isMongoId(id) && (await useLiveApi())) {
+    try {
+      return await apiClient.patch(`/bookings/${id}/cancel`);
+    } catch (error) {
+      throw new Error(axiosMessage(error));
+    }
   }
+  const booking = mockBookings.find((item) => item._id === id);
+  if (booking) booking.status = "CANCELLED";
   return { cancelled: true };
 }
 

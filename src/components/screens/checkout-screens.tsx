@@ -9,6 +9,7 @@ import { Badge, Card } from "@/components/ui/card";
 import { Field, Input, PasswordInput, Select } from "@/components/ui/input";
 import { RequireAuth } from "@/components/layout/require-auth";
 import { createBooking, createPayment, getBooking, verifyPayment } from "@/lib/api/services";
+import { axiosMessage } from "@/lib/http/axios-client";
 import { paymentSchema } from "@/lib/validation/schemas";
 import { bookingTotal } from "@/lib/booking-math";
 import { formatCurrency, formatDateTime } from "@/lib/format";
@@ -34,7 +35,7 @@ export function CheckoutScreen() {
           </p>
           <div className="mt-6 grid gap-3">
             {items.map((item) => (
-              <Card key={item.ticketId} className="flex items-center justify-between p-4">
+              <Card key={item.ticketId} className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <p className="font-medium">{item.ticketName}</p>
                   <p className="text-sm text-ink/55">
@@ -62,7 +63,7 @@ export function CheckoutScreen() {
               } catch (error) {
                 push({
                   title: "Hold failed",
-                  description: error instanceof Error ? error.message : "Inventory moved",
+                  description: axiosMessage(error),
                   tone: "err",
                 });
               } finally {
@@ -425,9 +426,18 @@ export function BookingDetailScreen() {
             className="mt-6"
             variant="outline"
             onClick={async () => {
-              const { cancelBooking } = await import("@/lib/api/services");
-              await cancelBooking(booking._id);
-              push({ title: "Cancellation requested" });
+              try {
+                const { cancelBooking } = await import("@/lib/api/services");
+                await cancelBooking(booking._id);
+                setBooking({ ...booking, status: "CANCELLED" });
+                push({ title: "Cancellation requested" });
+              } catch (error) {
+                push({
+                  title: "Cancellation failed",
+                  description: axiosMessage(error),
+                  tone: "err",
+                });
+              }
             }}
           >
             Cancel booking

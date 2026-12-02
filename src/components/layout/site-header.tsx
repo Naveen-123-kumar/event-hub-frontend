@@ -50,8 +50,8 @@ export function SiteHeader() {
                   </Button>
                 </Link>
               ) : null}
-              <Link href="/profile" className="text-sm text-ink/70">
-                {user.email}
+              <Link href="/profile" className="max-w-[10rem] truncate text-sm text-ink/70 lg:max-w-[14rem]">
+                {user.email || "Account"}
               </Link>
               <Button
                 size="sm"
@@ -97,19 +97,35 @@ export function SiteHeader() {
             ))}
             {user ? (
               <>
-                <Link href="/profile" onClick={() => setOpen(false)}>
-                  Profile
+                <Link href="/profile" onClick={() => setOpen(false)} className="truncate">
+                  {user.email || "Account"}
                 </Link>
                 {isAdminRole(user.role) ? (
                   <Link href="/admin" onClick={() => setOpen(false)}>
                     Admin
                   </Link>
                 ) : null}
+                <button
+                  type="button"
+                  className="text-left"
+                  onClick={() => {
+                    setOpen(false);
+                    logout();
+                    router.push("/");
+                  }}
+                >
+                  Sign out
+                </button>
               </>
             ) : (
-              <Link href="/login" onClick={() => setOpen(false)}>
-                Sign in
-              </Link>
+              <>
+                <Link href="/login" onClick={() => setOpen(false)}>
+                  Sign in
+                </Link>
+                <Link href="/register" onClick={() => setOpen(false)}>
+                  Get tickets
+                </Link>
+              </>
             )}
           </div>
         </div>

@@ -30,7 +30,7 @@ export function EventFilters() {
   }, [city, debouncedQ, pathname, router, sort]);
 
   return (
-    <div className="flex w-full flex-col gap-2 sm:flex-row md:w-auto">
+    <div className="grid w-full min-w-0 gap-2 sm:grid-cols-3 lg:w-[32rem]">
       <Input
         placeholder="Search title, venue, city"
         value={q}
