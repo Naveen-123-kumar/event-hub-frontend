@@ -19,6 +19,7 @@ import {
   verifyEmailRequest,
 } from "@/lib/api/services";
 import {
+  emailOtpOnlySchema,
   forgotPasswordSchema,
   loginOtpSchema,
   loginSchema,
@@ -29,6 +30,17 @@ import {
 import { isAdminRole } from "@/lib/roles";
 import { useAuthStore } from "@/stores/auth-store";
 import { useToastStore } from "@/stores/toast-store";
+import { OtpResendTimer } from "@/components/ui/otp-resend-timer";
+
+function notifyEmailOtp(
+  push: (toast: { title: string; description?: string; tone?: "err" }) => void,
+  payload?: { email?: string },
+) {
+  push({
+    title: "OTP sent to email",
+    description: `Enter the 6-digit code sent to ${payload?.email ?? "your email"}. Resend unlocks after 50s.`,
+  });
+}
 
 function AuthFrame({
   title,
@@ -61,11 +73,16 @@ function FormError({ message }: { message?: string }) {
 export function LoginScreen() {
   const router = useRouter();
   const params = useSearchParams();
-  const login = useAuthStore((s) => s.login);
+  const beginPasswordLogin = useAuthStore((s) => s.beginPasswordLogin);
   const setSession = useAuthStore((s) => s.setSession);
+  const pendingEmailOtp = useAuthStore((s) => s.pendingEmailOtp);
+  const clearPendingEmailOtp = useAuthStore((s) => s.clearPendingEmailOtp);
   const push = useToastStore((s) => s.push);
   const [otpMode, setOtpMode] = useState(false);
   const [codeSent, setCodeSent] = useState(false);
+  const [otpEmail, setOtpEmail] = useState("");
+  const [passwordChallenge, setPasswordChallenge] = useState(false);
+  const [otpTimerKey, setOtpTimerKey] = useState(0);
 
   useEffect(() => {
     const error = params.get("error");
@@ -77,14 +94,96 @@ export function LoginScreen() {
     }
   }, [params, push]);
 
+  const finishSession = (user: { email: string; role: import("@/lib/types").UserRole }) => {
+    push({ title: "Welcome back", description: user.email });
+    router.replace(isAdminRole(user.role) ? "/admin" : "/events");
+  };
+
+  if (passwordChallenge && pendingEmailOtp) {
+    return (
+      <AuthFrame
+        title="Verify your email OTP."
+        body={`We sent a 6-digit code to ${pendingEmailOtp.email}. OTP is email-only — check your inbox.`}
+      >
+        <Formik
+          key={`password-otp-${pendingEmailOtp.email}`}
+          initialValues={{ otp: "" }}
+          validationSchema={emailOtpOnlySchema}
+          onSubmit={async (values, helpers) => {
+            try {
+              const tokens = await loginWithOtpRequest(pendingEmailOtp.email, values.otp);
+              const user = setSession(tokens.accessToken, tokens.refreshToken, pendingEmailOtp.email);
+              if (!user) throw new Error("Could not read session");
+              helpers.resetForm();
+              setPasswordChallenge(false);
+              finishSession(user);
+            } catch (error) {
+              helpers.setStatus(error instanceof Error ? error.message : "Invalid OTP");
+            } finally {
+              helpers.setSubmitting(false);
+            }
+          }}
+        >
+          {({ values, errors, touched, handleChange, handleBlur, isSubmitting, status, setStatus }) => (
+            <Form className="grid gap-4" noValidate>
+              <Field label="Email OTP" error={touched.otp ? errors.otp : undefined}>
+                <Input
+                  name="otp"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={values.otp ?? ""}
+                  onChange={handleChange}
+                  onBlur={handleBlur}
+                  aria-invalid={Boolean(touched.otp && errors.otp)}
+                  placeholder="6-digit code"
+                />
+              </Field>
+              <FormError message={status} />
+              <Button type="submit" disabled={isSubmitting}>
+                {isSubmitting ? "Verifying…" : "Verify OTP"}
+              </Button>
+              <OtpResendTimer
+                resetKey={otpTimerKey}
+                label="Resend OTP to email"
+                onResend={async () => {
+                  try {
+                    const payload = await requestLoginOtp(pendingEmailOtp.email);
+                    notifyEmailOtp(push, {
+                      email: pendingEmailOtp.email,
+                    });
+                    setOtpTimerKey((k) => k + 1);
+                    setStatus("");
+                  } catch (error) {
+                    setStatus(error instanceof Error ? error.message : "Could not resend OTP");
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="text-left text-sm underline"
+                onClick={() => {
+                  clearPendingEmailOtp();
+                  setPasswordChallenge(false);
+                }}
+              >
+                Back to password
+              </button>
+            </Form>
+          )}
+        </Formik>
+      </AuthFrame>
+    );
+  }
+
   if (otpMode) {
     return (
       <AuthFrame
         title="Sign in with a code."
-        body="We email a 6-digit code. It expires in 5 minutes and signs you in without a password."
+        body="We email a 6-digit OTP (email only). Resend unlocks after 50 seconds."
       >
         <Formik
-          initialValues={{ email: "", otp: "" }}
+          initialValues={{ email: otpEmail, otp: "" }}
           validationSchema={codeSent ? loginOtpSchema : forgotPasswordSchema}
           onSubmit={async (values, helpers) => {
             try {
@@ -92,10 +191,9 @@ export function LoginScreen() {
               const user = setSession(tokens.accessToken, tokens.refreshToken, values.email);
               if (!user) throw new Error("Could not read session");
               helpers.resetForm();
-              push({ title: "Welcome back", description: user.email });
-              router.replace(isAdminRole(user.role) ? "/admin" : "/events");
+              finishSession(user);
             } catch (error) {
-              helpers.setStatus(error instanceof Error ? error.message : "Invalid code");
+              helpers.setStatus(error instanceof Error ? error.message : "Invalid OTP");
             } finally {
               helpers.setSubmitting(false);
             }
@@ -107,52 +205,72 @@ export function LoginScreen() {
                 <Input
                   name="email"
                   type="email"
-                  value={values.email}
+                  value={values.email ?? ""}
                   onChange={handleChange}
                   onBlur={handleBlur}
                   aria-invalid={Boolean(touched.email && errors.email)}
                 />
               </Field>
               {codeSent ? (
-                <Field label="Sign-in code" error={touched.otp ? errors.otp : undefined}>
+                <Field label="Email OTP" error={touched.otp ? errors.otp : undefined}>
                   <Input
                     name="otp"
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     maxLength={6}
-                    value={values.otp}
+                    value={values.otp ?? ""}
                     onChange={handleChange}
                     onBlur={handleBlur}
                     aria-invalid={Boolean(touched.otp && errors.otp)}
+                    placeholder="6-digit code"
                   />
                 </Field>
               ) : null}
               <FormError message={status} />
-              <Button
-                type="button"
-                variant="outline"
-                disabled={isSubmitting}
-                onClick={async () => {
-                  try {
-                    await forgotPasswordSchema.validate({ email: values.email });
-                    await requestLoginOtp(values.email);
-                    setCodeSent(true);
-                    setStatus(undefined);
-                    push({ title: "Code sent", description: "Check your inbox for a 6-digit code." });
-                  } catch (error) {
-                    const message = error instanceof Error ? error.message : "Could not send a code";
-                    if (message.toLowerCase().includes("email")) setFieldError("email", message);
-                    else setStatus(message);
-                  }
-                }}
-              >
-                {codeSent ? "Send a new code" : "Email me a code"}
-              </Button>
-              {codeSent ? (
-                <Button type="submit" disabled={isSubmitting}>
-                  {isSubmitting ? "Signing in…" : "Sign in with code"}
+              {!codeSent ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSubmitting}
+                  onClick={async () => {
+                    try {
+                      await forgotPasswordSchema.validate({ email: values.email });
+                      const payload = await requestLoginOtp(values.email);
+                      setOtpEmail(values.email);
+                      setCodeSent(true);
+                      setOtpTimerKey((k) => k + 1);
+                      setStatus("");
+                      notifyEmailOtp(push, { email: values.email });
+                    } catch (error) {
+                      const message = error instanceof Error ? error.message : "Could not send OTP";
+                      if (message.toLowerCase().includes("email")) setFieldError("email", message);
+                      else setStatus(message);
+                    }
+                  }}
+                >
+                  Email me a code
                 </Button>
-              ) : null}
+              ) : (
+                <>
+                  <Button type="submit" disabled={isSubmitting}>
+                    {isSubmitting ? "Signing in…" : "Sign in with OTP"}
+                  </Button>
+                  <OtpResendTimer
+                    resetKey={otpTimerKey}
+                    label="Resend OTP to email"
+                    onResend={async () => {
+                      try {
+                        const payload = await requestLoginOtp(values.email);
+                        notifyEmailOtp(push, { email: values.email });
+                        setOtpTimerKey((k) => k + 1);
+                        setStatus("");
+                      } catch (error) {
+                        setStatus(error instanceof Error ? error.message : "Could not resend OTP");
+                      }
+                    }}
+                  />
+                </>
+              )}
               <button
                 type="button"
                 className="text-left text-sm underline"
@@ -171,16 +289,34 @@ export function LoginScreen() {
   }
 
   return (
-    <AuthFrame title="Come in quietly." body="JWT access lasts 12 minutes. We refresh in the background so checkout does not drop.">
+    <AuthFrame
+      title="Come in quietly."
+      body="After your password, we email a 6-digit OTP to your registered email. Enter it to finish signing in."
+    >
       <Formik
         initialValues={{ email: "", password: "" }}
         validationSchema={loginSchema}
         onSubmit={async (values, helpers) => {
           try {
-            const user = await login(values.email, values.password);
+            const result = await beginPasswordLogin(values.email, values.password);
+            if (result.kind === "email_otp") {
+              setPasswordChallenge(true);
+              setOtpTimerKey((k) => k + 1);
+              notifyEmailOtp(push, {
+                email: result.challenge.email,
+              });
+              return;
+            }
             helpers.resetForm();
-            push({ title: "Welcome back", description: user.email });
-            router.replace(isAdminRole(user.role) ? "/admin" : "/events");
+            if (result.kind === "session_already_active") {
+              push({
+                title: "Your session is already active.",
+                description: "Redirecting you to the dashboard.",
+              });
+              finishSession(result.user);
+              return;
+            }
+            finishSession(result.user);
           } catch (error) {
             helpers.setStatus(error instanceof Error ? error.message : "Try again");
           } finally {
@@ -194,7 +330,7 @@ export function LoginScreen() {
               <Input
                 name="email"
                 type="email"
-                value={values.email}
+                value={values.email ?? ""}
                 onChange={handleChange}
                 onBlur={handleBlur}
                 aria-invalid={Boolean(touched.email && errors.email)}
@@ -203,7 +339,7 @@ export function LoginScreen() {
             <Field label="Password" error={touched.password ? errors.password : undefined}>
               <PasswordInput
                 name="password"
-                value={values.password}
+                value={values.password ?? ""}
                 onChange={handleChange}
                 onBlur={handleBlur}
                 aria-invalid={Boolean(touched.password && errors.password)}

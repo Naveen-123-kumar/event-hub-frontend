@@ -37,6 +37,12 @@ export const loginOtpSchema = Yup.object({
     .matches(/^\d{6}$/, "OTP must be 6 digits"),
 });
 
+export const emailOtpOnlySchema = Yup.object({
+  otp: Yup.string()
+    .required("OTP is required")
+    .matches(/^\d{6}$/, "OTP must be 6 digits"),
+});
+
 export const verifyOtpSchema = Yup.object({
   otp: Yup.string()
     .required("OTP is required")

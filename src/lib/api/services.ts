@@ -82,23 +82,35 @@ function holdCatalogBooking(eventId: string, items: CartItem[]): BookingRecord {
   return booking;
 }
 
-export async function loginRequest(email: string, password: string) {
+export type LoginResponse =
+  | {
+      emailOtpRequired: true;
+      email: string;
+      expiresAt?: string;
+      resendAfterSeconds?: number;
+    }
+  | {
+      sessionAlreadyActive: true;
+      email: string;
+      accessToken: string;
+      refreshToken: string;
+    }
+  | {
+      emailOtpRequired?: false;
+      accessToken: string;
+      refreshToken: string;
+    };
+
+export async function loginRequest(email: string, password: string): Promise<LoginResponse> {
   if (!(await useLiveApi())) {
     if (password.length < 8) throw new Error("Invalid email or password");
-    const role = email.includes("admin")
-      ? "organization_admin"
-      : email.includes("super")
-        ? "super_admin"
-        : "customer";
     return {
-      accessToken: mockJwt(email, role),
-      refreshToken: "mock_refresh",
+      emailOtpRequired: true,
+      email,
     };
   }
   try {
-    return await bffData<{ accessToken: string; refreshToken: string }>(
-      apiClient.post("/auth/login", { email, password }),
-    );
+    return await bffData<LoginResponse>(apiClient.post("/auth/login", { email, password }));
   } catch (error) {
     throw new Error(axiosMessage(error));
   }
@@ -118,9 +130,15 @@ export async function registerRequest(email: string, password: string) {
 }
 
 export async function requestLoginOtp(email: string) {
-  if (!(await useLiveApi())) return { sent: true };
+  if (!(await useLiveApi())) {
+    return { emailOtpRequired: true as const, email };
+  }
   try {
-    return await apiClient.post("/auth/otp/request", { email });
+    return await bffData<{
+      emailOtpRequired: true;
+      email: string;
+      expiresAt?: string;
+    }>(apiClient.post("/auth/otp/request", { email }));
   } catch (error) {
     throw new Error(axiosMessage(error));
   }

@@ -34,6 +34,12 @@ export interface AuthUser {
   isEmailVerified?: boolean;
 }
 
+export interface EmailOtpChallenge {
+  emailOtpRequired: true;
+  email: string;
+  expiresAt?: string;
+}
+
 export interface EventRecord {
   _id: string;
   title: string;
