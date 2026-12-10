@@ -7,13 +7,19 @@ import {
   Bell,
   CalendarDays,
   CreditCard,
+  FileText,
+  Flag,
   LayoutDashboard,
+  MessageCircle,
+  Settings,
+  ShieldCheck,
   Ticket,
   Users,
 } from "lucide-react";
 import { Building2, UserRoundCog } from "lucide-react";
 import { Suspense } from "react";
 import { cn } from "@/lib/cn";
+import { dashboardPathForRole } from "@/lib/roles";
 import { useAuthStore } from "@/stores/auth-store";
 import { RequireAuth } from "./require-auth";
 
@@ -25,22 +31,28 @@ const nav: {
 }[] = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
   { href: "/admin/organizations", label: "Organizations", icon: Building2, roles: ["super_admin", "organization_admin"] },
-  { href: "/admin/team", label: "Team", icon: UserRoundCog, roles: ["super_admin", "organization_admin"] },
-  { href: "/admin/events", label: "Events", icon: CalendarDays },
-  { href: "/admin/bookings", label: "Bookings", icon: Ticket },
-  { href: "/admin/customers", label: "Customers", icon: Users },
-  { href: "/admin/payments", label: "Payments", icon: CreditCard },
-  { href: "/admin/notifications", label: "Notifications", icon: Bell },
-  { href: "/admin/analytics", label: "Analytics", icon: BarChart3 },
+  { href: "/admin/organizationadmin", label: "Organization Admin", icon: UserRoundCog, roles: ["super_admin", "organization_admin"] },
+  { href: "/admin/events", label: "Events", icon: CalendarDays, roles: ["super_admin", "organization_admin", "event_manager"] },
+  { href: "/admin/bookings", label: "Bookings", icon: Ticket, roles: ["super_admin", "organization_admin", "event_manager", "support_agent"] },
+  { href: "/admin/customers", label: "Customers", icon: Users, roles: ["super_admin", "organization_admin", "support_agent"] },
+  { href: "/admin/payments", label: "Payments", icon: CreditCard, roles: ["super_admin", "organization_admin", "support_agent"] },
+  { href: "/admin/notifications", label: "Notifications", icon: Bell, roles: ["super_admin"] },
+  { href: "/admin/analytics", label: "Analytics", icon: BarChart3, roles: ["super_admin", "organization_admin"] },
+  { href: "/admin/event-reports", label: "Event reports", icon: Flag, roles: ["super_admin"] },
+  { href: "/admin/support", label: "Support", icon: MessageCircle, roles: ["super_admin", "support_agent"] },
+  { href: "/admin/roles", label: "Roles & permissions", icon: ShieldCheck, roles: ["super_admin"] },
+  { href: "/admin/audit", label: "Audit log", icon: FileText, roles: ["super_admin"] },
+  { href: "/admin/settings", label: "Platform settings", icon: Settings, roles: ["super_admin"] },
 ];
 
 export function AdminShell({ children }: { children: import("react").ReactNode }) {
+  const role = useAuthStore((s) => s.user?.role);
   return (
     <RequireAuth admin>
       <div className="mx-auto flex max-w-[1400px] flex-col gap-6 px-4 py-6 sm:px-6 lg:flex-row lg:px-8">
         <aside className="lg:w-60">
           <p className="mb-3 px-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink/45">
-            Organizer
+            {role === "super_admin" ? "Platform administration" : "Organization administration"}
           </p>
           <Suspense fallback={<div className="h-10" />}>
             <AdminNav />
@@ -55,12 +67,16 @@ export function AdminShell({ children }: { children: import("react").ReactNode }
 function AdminNav() {
   const pathname = usePathname();
   const role = useAuthStore((s) => s.user?.role);
-  const visible = nav.filter((item) => !item.roles || (role && item.roles.includes(role)));
+  const visible = nav
+    .filter((item) => item.href === "/admin" || !item.roles || (role && item.roles.includes(role)))
+    .map((item) =>
+      item.href === "/admin" ? { ...item, href: dashboardPathForRole(role) } : item,
+    );
   return (
     <nav className="flex gap-2 overflow-x-auto pb-2 lg:grid lg:gap-1 lg:overflow-visible">
       {visible.map((item) => {
         const active =
-          item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
+          item.label === "Dashboard" ? pathname === item.href : pathname.startsWith(item.href);
         return (
           <Link
             key={item.href}

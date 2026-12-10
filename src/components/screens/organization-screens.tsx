@@ -3,17 +3,18 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Form, Formik } from "formik";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AdminShell } from "@/components/layout/admin-shell";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
-import { Field, Input, Select, Textarea } from "@/components/ui/input";
+import { Field, Input, Textarea } from "@/components/ui/input";
 import {
   createOrganization,
   deleteOrganization,
   getOrganization,
   listOrganizations,
   updateOrganization,
+  updateOrganizationStatus,
 } from "@/lib/api/services";
 import type { OrganizationRecord } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
@@ -34,15 +35,35 @@ export function AdminOrganizationsScreen() {
   const push = useToastStore((s) => s.push);
   const superAdmin = user?.role === "super_admin";
 
-  function reload() {
+  const reload = useCallback(() => {
     listOrganizations()
-      .then(setRows)
+      .then((items) => {
+        setRows(items);
+        setError("");
+      })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load organizations"));
+  }, []);
+
+  async function changeStatus(org: OrganizationRecord, status: OrganizationRecord["status"], label: string) {
+    const reasonRequired = ["rejected", "suspended", "inactive"].includes(status);
+    const reason = reasonRequired ? window.prompt(`Reason to ${label.toLowerCase()} ${org.name}?`) : undefined;
+    if (reasonRequired && !reason?.trim()) return;
+    try {
+      await updateOrganizationStatus(org._id, status, reason?.trim());
+      push({ title: `Organization ${label.toLowerCase()}`, description: org.name });
+      reload();
+    } catch (err) {
+      push({
+        title: "Could not update organization",
+        description: err instanceof Error ? err.message : "Try again",
+        tone: "err",
+      });
+    }
   }
 
   useEffect(() => {
     reload();
-  }, []);
+  }, [reload]);
 
   return (
     <AdminShell>
@@ -65,14 +86,14 @@ export function AdminOrganizationsScreen() {
               <th className="px-4 py-3">Name</th>
               <th className="px-4 py-3">Slug</th>
               <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3"></th>
+              <th className="px-4 py-3">Actions</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
                 <td className="px-4 py-6 text-ink/50" colSpan={4}>
-                  No organizations yet.
+                  {error ? "Organizations could not be loaded." : "No organizations yet."}
                 </td>
               </tr>
             ) : null}
@@ -84,12 +105,37 @@ export function AdminOrganizationsScreen() {
                   <Badge tone={org.status === "active" ? "ok" : "warn"}>{org.status}</Badge>
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <div className="flex justify-end gap-2">
+                  <div className="flex flex-wrap justify-end gap-2">
                     <Link href={`/admin/organizations/${org._id}`}>
                       <Button size="sm" variant="outline">
                         Edit
                       </Button>
                     </Link>
+                    {superAdmin && org.status === "pending" ? (
+                      <>
+                        <Button size="sm" variant="accent" onClick={() => changeStatus(org, "active", "Approve")}>
+                          Approve
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => changeStatus(org, "rejected", "Reject")}>
+                          Reject
+                        </Button>
+                      </>
+                    ) : null}
+                    {superAdmin && org.status === "active" ? (
+                      <>
+                        <Button size="sm" variant="outline" onClick={() => changeStatus(org, "suspended", "Suspend")}>
+                          Suspend
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => changeStatus(org, "inactive", "Deactivate")}>
+                          Deactivate
+                        </Button>
+                      </>
+                    ) : null}
+                    {superAdmin && ["inactive", "rejected", "suspended"].includes(org.status) ? (
+                      <Button size="sm" variant="accent" onClick={() => changeStatus(org, "active", "Activate")}>
+                        Activate
+                      </Button>
+                    ) : null}
                     {superAdmin ? (
                       <Button
                         size="sm"
@@ -213,7 +259,6 @@ export function AdminOrganizationEditScreen({ id }: { id: string }) {
             email: org.email ?? "",
             phone: org.phone ?? "",
             logo: org.logo ?? "",
-            status: org.status,
           }}
           onSubmit={async (values, helpers) => {
             try {
@@ -224,7 +269,6 @@ export function AdminOrganizationEditScreen({ id }: { id: string }) {
                 email: values.email.trim() || undefined,
                 phone: values.phone.trim() || undefined,
                 logo: values.logo.trim() || undefined,
-                status: values.status,
               });
               push({ title: "Organization saved" });
               router.push("/admin/organizations");
@@ -254,12 +298,6 @@ export function AdminOrganizationEditScreen({ id }: { id: string }) {
               </Field>
               <Field label="Logo URL">
                 <Input name="logo" value={values.logo} onChange={handleChange} onBlur={handleBlur} />
-              </Field>
-              <Field label="Status">
-                <Select name="status" value={values.status} onChange={handleChange}>
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive</option>
-                </Select>
               </Field>
               {status ? <p className="text-sm text-red-600">{status}</p> : null}
               <Button type="submit" disabled={isSubmitting}>

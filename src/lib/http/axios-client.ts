@@ -12,10 +12,52 @@ export const apiClient = axios.create({
   withCredentials: true,
 });
 
-apiClient.interceptors.request.use((config) => {
+let refreshInFlight: Promise<string | null> | null = null;
+
+function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+
+  const refreshToken = tokenStore.getRefresh();
+  if (!refreshToken) return Promise.resolve(null);
+
+  refreshInFlight = axios
+    .post(
+      "/api/v1/auth/refresh-token",
+      { refreshToken },
+      { withCredentials: true },
+    )
+    .then(({ data }) => {
+      const access = data?.data?.accessToken ?? data?.accessToken;
+      const nextRefresh = data?.data?.refreshToken ?? data?.refreshToken;
+      if (!access || !nextRefresh) return null;
+
+      tokenStore.setTokens(access, nextRefresh, tokenStore.getEmail() ?? undefined);
+      return access as string;
+    })
+    .catch((error: unknown) => {
+      if (axios.isAxiosError(error) && error.response?.status === 401) {
+        tokenStore.clear();
+      }
+      return null;
+    })
+    .finally(() => {
+      refreshInFlight = null;
+    });
+
+  return refreshInFlight;
+}
+
+apiClient.interceptors.request.use(async (config) => {
   let access = tokenStore.getAccess();
-  if (access && isTokenExpired(access)) {
-    access = tokenStore.getAccess();
+  if ((!access || isTokenExpired(access)) && tokenStore.getRefresh()) {
+    const refreshedAccess = await refreshAccessToken();
+    if (refreshedAccess) {
+      access = refreshedAccess;
+      config.headers["x-retry"] = "1";
+    } else {
+      access = tokenStore.getAccess();
+      if (access && isTokenExpired(access)) access = null;
+    }
   }
   if (access) {
     config.headers.Authorization = `Bearer ${access}`;
@@ -30,24 +72,11 @@ apiClient.interceptors.response.use(
     if (!original || error.response?.status !== 401 || original.headers["x-retry"] === "1") {
       return Promise.reject(error);
     }
-    const refreshToken = tokenStore.getRefresh();
-    if (!refreshToken) return Promise.reject(error);
-    try {
-      const { data } = await axios.post(
-        "/api/v1/auth/refresh-token",
-        { refreshToken },
-        { withCredentials: true },
-      );
-      const access = data?.data?.accessToken ?? data?.accessToken;
-      const nextRefresh = data?.data?.refreshToken ?? refreshToken;
-      if (access) {
-        tokenStore.setTokens(access, nextRefresh);
-        original.headers.Authorization = `Bearer ${access}`;
-        original.headers["x-retry"] = "1";
-        return apiClient(original);
-      }
-    } catch {
-      tokenStore.clear();
+    const access = await refreshAccessToken();
+    if (access) {
+      original.headers.Authorization = `Bearer ${access}`;
+      original.headers["x-retry"] = "1";
+      return apiClient(original);
     }
     return Promise.reject(error);
   },

@@ -130,6 +130,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         emailOtpRequired: true,
         email: result.email,
         expiresAt: result.expiresAt,
+        resendAfterSeconds: result.resendAfterSeconds,
+        password,
       };
       set({ pendingEmailOtp: challenge });
       return { kind: "email_otp", challenge };

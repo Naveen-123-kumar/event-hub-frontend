@@ -66,7 +66,8 @@ async function proxy(req: NextRequest, context: { params: Promise<{ path: string
   if (
     targetPath.endsWith("/login") ||
     targetPath.endsWith("/otp/login") ||
-    targetPath.endsWith("/refresh-token")
+    targetPath.endsWith("/refresh-token") ||
+    targetPath.endsWith("/oauth/exchange")
   ) {
     const payload = json as { data?: { accessToken?: string; refreshToken?: string } };
     const access = payload.data?.accessToken;
@@ -77,6 +78,7 @@ async function proxy(req: NextRequest, context: { params: Promise<{ path: string
         sameSite: "lax",
         path: "/",
         maxAge: 60 * 12,
+        secure: process.env.NODE_ENV === "production",
       });
     }
     if (refresh) {
@@ -85,6 +87,7 @@ async function proxy(req: NextRequest, context: { params: Promise<{ path: string
         sameSite: "lax",
         path: "/",
         maxAge: 60 * 60 * 24,
+        secure: process.env.NODE_ENV === "production",
       });
     }
   }

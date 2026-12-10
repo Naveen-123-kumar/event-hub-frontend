@@ -4,8 +4,6 @@ import {
   mockBookings,
   mockEvents,
   mockFaqs,
-  mockNotifications,
-  mockPayments,
   mockTickets,
   mockUsers,
 } from "../mocks/data";
@@ -14,6 +12,7 @@ import { pageCache } from "../cache";
 import { createIdempotencyKey, consumeIdempotencyKey } from "../idempotency";
 import type {
   BookingRecord,
+  AuditLogRecord,
   CartItem,
   CmsBanner,
   CmsFaq,
@@ -23,6 +22,9 @@ import type {
   PaymentRecord,
   TicketRecord,
   OrganizationRecord,
+  PlatformSettingsRecord,
+  PaymentRefundRecord,
+  SupportTicketRecord,
   UserRecord,
 } from "../types";
 import { apiClient, axiosMessage } from "@/lib/http/axios-client";
@@ -31,7 +33,7 @@ import { cmsFetch } from "./client";
 let live: boolean | null = null;
 const forceMocks = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
 
-export async function useLiveApi() {
+export async function isLiveApi() {
   if (forceMocks) return false;
   if (live !== null) return live;
   try {
@@ -49,6 +51,19 @@ async function bffData<T>(promise: Promise<{ data: Envelope<T> | T }>): Promise<
     return (data as Envelope<T>).data;
   }
   return data as T;
+}
+
+async function paginatedData<T>(
+  promise: Promise<{ data: { data?: T[]; pagination?: Paginated<T>["pagination"] } }>,
+): Promise<Paginated<T>> {
+  const { data } = await promise;
+  if (!Array.isArray(data.data) || !data.pagination) {
+    throw new Error("The API returned an invalid paginated response");
+  }
+  return {
+    data: data.data,
+    pagination: { ...data.pagination, pages: Math.max(1, data.pagination.pages) },
+  };
 }
 
 type Envelope<T> = { success?: boolean; message?: string; data: T };
@@ -102,7 +117,7 @@ export type LoginResponse =
     };
 
 export async function loginRequest(email: string, password: string): Promise<LoginResponse> {
-  if (!(await useLiveApi())) {
+  if (!(await isLiveApi())) {
     if (password.length < 8) throw new Error("Invalid email or password");
     return {
       emailOtpRequired: true,
@@ -117,7 +132,7 @@ export async function loginRequest(email: string, password: string): Promise<Log
 }
 
 export async function registerRequest(email: string, password: string) {
-  if (!(await useLiveApi())) {
+  if (!(await isLiveApi())) {
     return { id: "usr_new", email, role: "customer", isEmailVerified: false };
   }
   try {
@@ -129,8 +144,8 @@ export async function registerRequest(email: string, password: string) {
   }
 }
 
-export async function requestLoginOtp(email: string) {
-  if (!(await useLiveApi())) {
+export async function requestLoginOtp(email: string, password: string) {
+  if (!(await isLiveApi())) {
     return { emailOtpRequired: true as const, email };
   }
   try {
@@ -138,14 +153,15 @@ export async function requestLoginOtp(email: string) {
       emailOtpRequired: true;
       email: string;
       expiresAt?: string;
-    }>(apiClient.post("/auth/otp/request", { email }));
+      resendAfterSeconds?: number;
+    }>(apiClient.post("/auth/otp/request", { email, password }));
   } catch (error) {
     throw new Error(axiosMessage(error));
   }
 }
 
-export async function loginWithOtpRequest(email: string, otp: string) {
-  if (!(await useLiveApi())) {
+export async function loginWithOtpRequest(email: string, password: string, otp: string) {
+  if (!(await isLiveApi())) {
     if (!/^\d{6}$/.test(otp)) throw new Error("OTP must be 6 digits");
     return {
       accessToken: mockJwt(email, "customer"),
@@ -154,7 +170,7 @@ export async function loginWithOtpRequest(email: string, otp: string) {
   }
   try {
     return await bffData<{ accessToken: string; refreshToken: string }>(
-      apiClient.post("/auth/otp/login", { email, otp }),
+      apiClient.post("/auth/otp/login", { email, password, otp }),
     );
   } catch (error) {
     throw new Error(axiosMessage(error));
@@ -162,7 +178,7 @@ export async function loginWithOtpRequest(email: string, otp: string) {
 }
 
 export async function generateOtpRequest(email: string) {
-  if (!(await useLiveApi())) return { sent: true };
+  if (!(await isLiveApi())) return { sent: true };
   try {
     return await apiClient.post("/auth/generate-otp", { email });
   } catch (error) {
@@ -171,7 +187,7 @@ export async function generateOtpRequest(email: string) {
 }
 
 export async function verifyEmailRequest(email: string, otp: string) {
-  if (!(await useLiveApi())) {
+  if (!(await isLiveApi())) {
     if (!/^\d{6}$/.test(otp)) throw new Error("OTP must be 6 digits");
     return { verified: true };
   }
@@ -183,7 +199,7 @@ export async function verifyEmailRequest(email: string, otp: string) {
 }
 
 export async function verifyEmailByTokenRequest(token: string) {
-  if (!(await useLiveApi())) {
+  if (!(await isLiveApi())) {
     if (!token || token.length < 16) throw new Error("Invalid or expired verification link");
     return { verified: true };
   }
@@ -195,7 +211,7 @@ export async function verifyEmailByTokenRequest(token: string) {
 }
 
 export async function forgotPasswordRequest(email: string) {
-  if (!(await useLiveApi())) return { sent: true };
+  if (!(await isLiveApi())) return { sent: true };
   try {
     const { data } = await apiClient.post("/auth/forgot-password", { email });
     return data;
@@ -205,7 +221,7 @@ export async function forgotPasswordRequest(email: string) {
 }
 
 export async function resetPasswordRequest(token: string, password: string) {
-  if (!(await useLiveApi())) {
+  if (!(await isLiveApi())) {
     if (!token) throw new Error("Reset token is required");
     return { reset: true };
   }
@@ -271,6 +287,20 @@ export async function updateOrganization(
   }
 }
 
+export async function updateOrganizationStatus(
+  id: string,
+  status: OrganizationRecord["status"],
+  reason?: string,
+) {
+  try {
+    return await bffData<OrganizationRecord>(
+      apiClient.patch(`/organizations/${id}/status`, { status, reason }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
 export async function deleteOrganization(id: string) {
   try {
     return await apiClient.delete(`/organizations/${id}`);
@@ -299,16 +329,19 @@ export async function assignUserRole(userId: string, role: UserRecord["role"]) {
   }
 }
 
-export async function updateUserOrganization(userId: string, organizationId: string | null) {
+export async function updateUserDetails(
+  userId: string,
+  input: { email?: string; organizationId?: string | null },
+) {
   try {
-    return await apiClient.patch(`/users/${userId}`, { organizationId });
+    return await bffData<UserRecord>(apiClient.patch(`/users/${userId}`, input));
   } catch (error) {
     throw new Error(axiosMessage(error));
   }
 }
 
 export async function deleteUserRequest(userId: string) {
-  if (!(await useLiveApi())) {
+  if (!(await isLiveApi())) {
     const index = mockUsers.findIndex((user) => user.id === userId);
     if (index < 0) throw new Error("User not found");
     mockUsers.splice(index, 1);
@@ -323,7 +356,7 @@ export async function deleteUserRequest(userId: string) {
 }
 
 export async function deleteMyAccountRequest() {
-  if (!(await useLiveApi())) return { deleted: true };
+  if (!(await isLiveApi())) return { deleted: true };
   try {
     const { data } = await apiClient.delete("/users/me");
     return data;
@@ -350,7 +383,7 @@ export async function listEvents(opts?: {
   const cacheKey = `events:${opts?.liveOnly ? "live" : "catalog"}:${opts?.q ?? ""}:${opts?.city ?? ""}:${opts?.sort ?? ""}:${opts?.status ?? ""}:${page}`;
 
   return pageCache.wrap(cacheKey, 30_000, async () => {
-    if (await useLiveApi()) {
+    if (await isLiveApi()) {
       try {
         const { data } = await apiClient.get("/events", {
           params: { q: opts?.q, city: opts?.city, page, limit, sort: opts?.sort, status: opts?.status },
@@ -398,7 +431,7 @@ export async function listEvents(opts?: {
 }
 
 export async function getEvent(id: string) {
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     try {
       const event = await bffData<EventRecord>(apiClient.get(`/events/${id}`));
       if (event?._id) return event;
@@ -413,7 +446,7 @@ export async function getEvent(id: string) {
 
 export async function getEventTickets(eventId: string) {
   const local = mockTickets.filter((ticket) => ticket.eventId === eventId);
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     try {
       const rows = await bffData<TicketRecord[]>(apiClient.get(`/tickets/events/${eventId}`));
       return catalogIfEmpty(Array.isArray(rows) ? rows : [], local);
@@ -439,7 +472,7 @@ async function liveWrite<T>(request: Promise<{ data: T }>) {
 }
 
 export async function createEvent(input: Partial<EventRecord>) {
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     try {
       return await bffData<EventRecord>(apiClient.post("/events", input));
     } catch (error) {
@@ -450,7 +483,7 @@ export async function createEvent(input: Partial<EventRecord>) {
 }
 
 export async function updateEvent(id: string, input: Partial<EventRecord>) {
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     return bffData<EventRecord>(apiClient.patch(`/events/${id}`, input));
   }
   return { ...(await getEvent(id)), ...input };
@@ -458,7 +491,7 @@ export async function updateEvent(id: string, input: Partial<EventRecord>) {
 
 export async function publishEvent(id: string) {
   requireStoredEvent(id);
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     return liveWrite(apiClient.patch(`/events/${id}/publish`));
   }
   return { ok: true };
@@ -466,7 +499,7 @@ export async function publishEvent(id: string) {
 
 export async function unpublishEvent(id: string) {
   requireStoredEvent(id);
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     return liveWrite(apiClient.patch(`/events/${id}/unpublish`));
   }
   return { ok: true };
@@ -474,7 +507,7 @@ export async function unpublishEvent(id: string) {
 
 export async function setEventStatus(id: string, status: EventRecord["status"]) {
   requireStoredEvent(id);
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     return liveWrite(apiClient.patch(`/events/${id}/status`, { status }));
   }
   return { ok: true };
@@ -510,31 +543,51 @@ export async function listStaffBookings() {
 }
 
 export async function getPlatformReport() {
-  return bffData<{
-    organizations: number;
-    users: number;
-    events: number;
-    publishedEvents: number;
-    bookings: number;
-    revenue: number;
-    confirmedBookings: number;
-    openHolds: number;
-  }>(apiClient.get("/reports/platform"));
+  try {
+    return await bffData<{
+      organizations: number;
+      users: number;
+      events: number;
+      publishedEvents: number;
+      bookings: number;
+      revenue: number;
+      grossRevenue: number;
+      refundAmount: number;
+      refunds: number;
+      paymentCount: number;
+      successfulPayments: number;
+      commissionRevenue: number;
+      confirmedBookings: number;
+      openHolds: number;
+    }>(apiClient.get("/reports/platform"));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
 }
 
 export async function getOrganizationReport() {
-  return bffData<{
-    events: number;
-    publishedEvents: number;
-    bookings: number;
-    revenue: number;
-    confirmedBookings: number;
-    openHolds: number;
-  }>(apiClient.get("/reports/organization"));
+  try {
+    return await bffData<{
+      events: number;
+      publishedEvents: number;
+      bookings: number;
+      revenue: number;
+      grossRevenue: number;
+      refundAmount: number;
+      refunds: number;
+      paymentCount: number;
+      successfulPayments: number;
+      commissionRevenue: number;
+      confirmedBookings: number;
+      openHolds: number;
+    }>(apiClient.get("/reports/organization"));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
 }
 
 export async function createTicket(eventId: string, input: Partial<TicketRecord>) {
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     return liveWrite(apiClient.post(`/tickets/events/${eventId}`, input));
   }
   return { _id: `tkt_${Date.now()}`, eventId, ...input };
@@ -546,7 +599,7 @@ export async function createBooking(eventId: string, items: CartItem[]) {
     items: items.map((item) => ({ ticketId: item.ticketId, quantity: item.quantity })),
   };
   const liveIds = isMongoId(eventId) && items.every((item) => isMongoId(item.ticketId));
-  if (liveIds && (await useLiveApi())) {
+  if (liveIds && (await isLiveApi())) {
     try {
       return await bffData<BookingRecord>(apiClient.post("/bookings", payload));
     } catch (error) {
@@ -557,7 +610,7 @@ export async function createBooking(eventId: string, items: CartItem[]) {
 }
 
 export async function listMyBookings() {
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     try {
       const rows = await bffData<BookingRecord[]>(apiClient.get("/bookings/me"));
       return catalogIfEmpty(Array.isArray(rows) ? rows : [], mockBookings);
@@ -569,7 +622,7 @@ export async function listMyBookings() {
 }
 
 export async function getBooking(id: string) {
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     try {
       const booking = await bffData<BookingRecord>(apiClient.get(`/bookings/${id}`));
       if (booking?._id) return booking;
@@ -583,7 +636,7 @@ export async function getBooking(id: string) {
 }
 
 export async function cancelBooking(id: string) {
-  if (isMongoId(id) && (await useLiveApi())) {
+  if (isMongoId(id) && (await isLiveApi())) {
     try {
       return await apiClient.patch(`/bookings/${id}/cancel`);
     } catch (error) {
@@ -605,7 +658,7 @@ export async function createPayment(
   if (duplicate) {
     return { duplicate: true, key, message: "Payment already in progress" };
   }
-  if (isMongoId(bookingId) && (await useLiveApi())) {
+  if (isMongoId(bookingId) && (await isLiveApi())) {
     try {
       const { data } = await apiClient.post(
         "/payments/create",
@@ -639,7 +692,7 @@ export async function verifyPayment(payload: {
   razorpay_payment_id: string;
   razorpay_signature: string;
 }) {
-  if (isMongoId(payload.bookingId) && (await useLiveApi())) {
+  if (isMongoId(payload.bookingId) && (await isLiveApi())) {
     try {
       return await apiClient.post("/payments/verify", payload);
     } catch (error) {
@@ -656,46 +709,213 @@ export async function verifyPayment(payload: {
 }
 
 export async function listUsers(page = 1) {
-  if (await useLiveApi()) {
+  if (await isLiveApi()) {
     try {
-      const { data } = await apiClient.get(`/users?page=${page}&limit=10`);
+      const { data } = await apiClient.get(`/users?page=${page}&limit=20`);
       const rows = ((data.data ?? []) as Array<UserRecord & { _id?: string }>).map((row) => ({
         ...row,
         id: row.id ?? String(row._id ?? ""),
       }));
-      if (rows.length && data.pagination) {
-        return {
-          data: rows,
-          pagination: data.pagination as Paginated<UserRecord>["pagination"],
-        };
+      const pagination = data.pagination as {
+        page: number;
+        limit: number;
+        total: number;
+        totalPages?: number;
+        pages?: number;
+      } | undefined;
+      if (!pagination || typeof pagination.total !== "number") {
+        throw new Error("The API returned invalid user pagination data");
       }
-    } catch {
-      /* catalog */
+      return {
+        data: rows,
+        pagination: {
+          page: pagination.page,
+          limit: pagination.limit,
+          total: pagination.total,
+          pages: Math.max(1, pagination.pages ?? pagination.totalPages ?? 1),
+        },
+      };
+    } catch (error) {
+      throw new Error(axiosMessage(error));
     }
   }
-  return paginate(mockUsers, page, 10);
+  return paginate(mockUsers, page, 20);
 }
 
 export async function listPayments() {
-  if (await useLiveApi()) return mockPayments;
-  return mockPayments;
+  return (await listAdminPayments(1, 100)).data;
 }
 
-const dismissedNotificationIds = new Set<string>();
+export async function listAdminPayments(page = 1, limit = 20) {
+  try {
+    return await paginatedData<PaymentRecord>(apiClient.get("/payments", { params: { page, limit } }));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function requestPaymentRefund(
+  paymentId: string,
+  input: { amount?: number; reason: string },
+  idempotencyKey: string,
+) {
+  try {
+    return await bffData<PaymentRefundRecord>(
+      apiClient.post(`/payments/${paymentId}/refunds`, input, {
+        headers: { "Idempotency-Key": idempotencyKey },
+      }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function listPaymentRefunds(paymentId: string) {
+  try {
+    return await bffData<PaymentRefundRecord[]>(apiClient.get(`/payments/${paymentId}/refunds`));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updateUserStatus(
+  userId: string,
+  input: { accountStatus?: "active" | "blocked"; isEmailVerified?: boolean; reason?: string },
+) {
+  try {
+    return await bffData<UserRecord>(apiClient.patch(`/users/${userId}/status`, input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function listRolePermissions() {
+  try {
+    return await bffData<Array<{ role: UserRecord["role"]; permissions: string[] }>>(
+      apiClient.get("/roles"),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function listEventReports() {
+  try {
+    return await bffData<Array<{
+      _id: string;
+      eventId: { _id: string; title: string; organizationId: string; status: string };
+      reporterId: { _id: string; email: string };
+      reason: string;
+      status: string;
+      createdAt: string;
+    }>>(apiClient.get("/events/reports"));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function reviewEventReport(
+  reportId: string,
+  input: { status: "under_review" | "dismissed" | "actioned"; reviewNote?: string; eventAction?: "unpublish" | "cancel" },
+) {
+  try {
+    return await apiClient.patch(`/events/reports/${reportId}`, input);
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function listSupportTickets(page = 1) {
+  try {
+    return await paginatedData<SupportTicketRecord>(
+      apiClient.get("/support/tickets", { params: { page, limit: 50 } }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updateSupportTicket(
+  id: string,
+  input: { status?: SupportTicketRecord["status"]; priority?: SupportTicketRecord["priority"]; resolution?: string },
+) {
+  try {
+    return await apiClient.patch(`/support/tickets/${id}`, input);
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function listAuditEvents(page = 1) {
+  try {
+    return await paginatedData<AuditLogRecord>(
+      apiClient.get("/audit", { params: { page, limit: 50 } }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function getPlatformSettings() {
+  try {
+    return await bffData<PlatformSettingsRecord>(apiClient.get("/settings"));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updatePlatformSettings(
+  input: Omit<Partial<PlatformSettingsRecord>, "supportEmail"> & { supportEmail?: string | null },
+) {
+  try {
+    return await bffData<PlatformSettingsRecord>(apiClient.patch("/settings", input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
 
 export async function listNotifications() {
-  return mockNotifications.filter((item) => !dismissedNotificationIds.has(item.id));
+  if (!(await isLiveApi())) return [];
+  try {
+    const result = await paginatedData<NotificationRecord & { _id?: string; readAt?: string }>(
+      apiClient.get("/notifications", { params: { page: 1, limit: 50 } }),
+    );
+    return result.data.map((item) => ({
+      ...item,
+      id: item.id ?? item._id ?? "",
+      read: Boolean(item.readAt),
+    }));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
 }
 
 export async function markNotificationRead(id: string) {
-  const item = mockNotifications.find((n) => n.id === id);
-  if (item) item.read = true;
-  return item;
+  try {
+    return await apiClient.patch(`/notifications/${id}/read`);
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
 }
 
 export async function dismissNotification(id: string) {
-  dismissedNotificationIds.add(id);
-  return { ok: true };
+  try {
+    return await apiClient.delete(`/notifications/${id}`);
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function broadcastNotification(input: {
+  title: string;
+  body: string;
+  type: NotificationRecord["type"];
+}) {
+  try {
+    return await bffData<{ recipients: number }>(apiClient.post("/notifications/broadcast", input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
 }
 
 export async function listFaqs(): Promise<CmsFaq[]> {

@@ -4,6 +4,8 @@ export type UserRole =
   | "event_manager"
   | "customer"
   | "support_agent";
+export type AccountStatus = "active" | "blocked";
+export type OrganizationStatus = "pending" | "active" | "inactive" | "rejected" | "suspended";
 
 export type EventStatus = "DRAFT" | "PUBLISHED" | "CANCELLED" | "COMPLETED";
 export type TicketStatus = "ACTIVE" | "INACTIVE";
@@ -37,7 +39,9 @@ export interface AuthUser {
 export interface EmailOtpChallenge {
   emailOtpRequired: true;
   email: string;
+  password: string;
   expiresAt?: string;
+  resendAfterSeconds?: number;
 }
 
 export interface EventRecord {
@@ -104,6 +108,51 @@ export interface PaymentRecord {
   razorpayPaymentId?: string;
   paidAt?: string;
   createdAt: string;
+  refundedAmount?: number;
+}
+
+export interface PaymentRefundRecord {
+  _id: string;
+  paymentId: string;
+  bookingId: string;
+  razorpayRefundId?: string;
+  amountPaise: number;
+  reason: string;
+  status: "pending" | "processed" | "failed";
+  createdAt: string;
+}
+
+export interface SupportTicketRecord {
+  _id: string;
+  userId: { _id: string; email: string } | string;
+  organizationId?: { _id: string; name: string } | string;
+  bookingId?: string;
+  subject: string;
+  description: string;
+  status: "open" | "in_progress" | "waiting" | "resolved" | "closed";
+  priority: "low" | "normal" | "high" | "urgent";
+  resolution?: string;
+  createdAt: string;
+}
+
+export interface AuditLogRecord {
+  _id: string;
+  actorEmail: string;
+  actorRole: UserRole;
+  action: string;
+  targetType: string;
+  targetId?: string;
+  organizationId?: string;
+  reason?: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface PlatformSettingsRecord {
+  bookingHoldMinutes: number;
+  commissionRateBps: number;
+  notificationsEnabled: boolean;
+  supportEmail?: string | null;
 }
 
 export interface OrganizationRecord {
@@ -114,7 +163,8 @@ export interface OrganizationRecord {
   email?: string;
   phone?: string;
   logo?: string;
-  status: "active" | "inactive";
+  status: OrganizationStatus;
+  statusReason?: string;
 }
 
 export interface UserRecord {
@@ -124,6 +174,8 @@ export interface UserRecord {
   organizationId?: string | { _id: string; name?: string } | null;
   isEmailVerified: boolean;
   createdAt: string;
+  accountStatus?: AccountStatus;
+  blockedReason?: string;
 }
 
 export interface NotificationRecord {

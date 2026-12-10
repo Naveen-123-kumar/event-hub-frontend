@@ -1,0 +1,376 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { AdminShell } from "@/components/layout/admin-shell";
+import { Button } from "@/components/ui/button";
+import { Badge, Card } from "@/components/ui/card";
+import { Field, Input, Select, Textarea } from "@/components/ui/input";
+import {
+  getPlatformSettings,
+  listAuditEvents,
+  listEventReports,
+  listRolePermissions,
+  listSupportTickets,
+  reviewEventReport,
+  updatePlatformSettings,
+  updateSupportTicket,
+} from "@/lib/api/services";
+import type {
+  AuditLogRecord,
+  PlatformSettingsRecord,
+  SupportTicketRecord,
+  UserRole,
+} from "@/lib/types";
+import { formatDateTime } from "@/lib/format";
+import { roleLabel } from "@/lib/roles";
+import { useToastStore } from "@/stores/toast-store";
+
+type EventReport = {
+  _id: string;
+  eventId: { _id: string; title: string; organizationId: string; status: string };
+  reporterId: { _id: string; email: string };
+  reason: string;
+  status: string;
+  createdAt: string;
+};
+
+export function AdminEventReportsScreen() {
+  const [reports, setReports] = useState<EventReport[]>([]);
+  const [error, setError] = useState("");
+  const push = useToastStore((state) => state.push);
+
+  const reload = useCallback(() => {
+    listEventReports().then((items) => {
+      setReports(items);
+      setError("");
+    }).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Could not load event reports");
+    });
+  }, []);
+
+  useEffect(() => reload(), [reload]);
+
+  async function review(
+    report: EventReport,
+    status: "under_review" | "dismissed" | "actioned",
+    eventAction?: "unpublish" | "cancel",
+  ) {
+    const reviewNote = window.prompt(
+      status === "under_review" ? "Add an optional review note:" : "Review note (required, at least 5 characters):",
+    ) ?? undefined;
+    if (status !== "under_review" && (!reviewNote || reviewNote.trim().length < 5)) return;
+    try {
+      await reviewEventReport(report._id, { status, reviewNote: reviewNote?.trim() || undefined, eventAction });
+      push({ title: status === "dismissed" ? "Report dismissed" : "Event action recorded" });
+      reload();
+    } catch (err) {
+      push({
+        title: "Could not review event report",
+        description: err instanceof Error ? err.message : "Try again",
+        tone: "err",
+      });
+    }
+  }
+
+  return (
+    <AdminShell>
+      <h1 className="font-display text-4xl">Event reports</h1>
+      <p className="mt-2 text-sm text-ink/55">Review reports submitted against events across the platform.</p>
+      {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
+      <div className="mt-6 grid gap-3">
+        {reports.length === 0 && !error ? <p className="text-sm text-ink/55">No reports to review.</p> : null}
+        {reports.map((report) => (
+          <Card key={report._id} className="flex flex-wrap items-start justify-between gap-4 p-4">
+            <div className="min-w-[220px] flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-medium">{report.eventId?.title ?? "Event unavailable"}</h2>
+                <Badge>{report.status}</Badge>
+              </div>
+              <p className="mt-1 text-sm text-ink/60">{report.reason}</p>
+              <p className="mt-1 text-xs text-ink/45">
+                Reported by {report.reporterId?.email ?? "Unknown"} · {formatDateTime(report.createdAt)}
+              </p>
+            </div>
+            {report.status === "open" || report.status === "under_review" ? (
+              <div className="flex flex-wrap gap-2">
+                {report.status === "open" ? (
+                  <Button size="sm" variant="outline" onClick={() => review(report, "under_review")}>Start review</Button>
+                ) : (
+                  <>
+                    <Button size="sm" variant="outline" onClick={() => review(report, "dismissed")}>Dismiss</Button>
+                    <Button size="sm" variant="outline" onClick={() => review(report, "actioned", "unpublish")}>Unpublish event</Button>
+                    <Button size="sm" variant="danger" onClick={() => review(report, "actioned", "cancel")}>Cancel event</Button>
+                  </>
+                )}
+              </div>
+            ) : null}
+          </Card>
+        ))}
+      </div>
+    </AdminShell>
+  );
+}
+
+export function AdminRolesScreen() {
+  const [roles, setRoles] = useState<Array<{ role: UserRole; permissions: string[] }>>([]);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    listRolePermissions().then(setRoles).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Could not load role permissions");
+    });
+  }, []);
+
+  return (
+    <AdminShell>
+      <h1 className="font-display text-4xl">Roles & permissions</h1>
+      <p className="mt-2 text-sm text-ink/55">
+        Platform roles and permissions are managed in backend policy code. This page is read-only.
+      </p>
+      {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
+      <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        {roles.map(({ role, permissions }) => (
+          <Card key={role} className="p-5">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-display text-2xl">{roleLabel(role)}</h2>
+              <Badge>{permissions.length} permissions</Badge>
+            </div>
+            <ul className="mt-4 grid gap-2 text-sm text-ink/65">
+              {permissions.map((permission) => <li key={permission}>{permission}</li>)}
+            </ul>
+          </Card>
+        ))}
+      </div>
+    </AdminShell>
+  );
+}
+
+export function AdminSupportScreen() {
+  const [tickets, setTickets] = useState<SupportTicketRecord[]>([]);
+  const [error, setError] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const push = useToastStore((state) => state.push);
+
+  const reload = useCallback(() => {
+    listSupportTickets(page).then((result) => {
+      setTickets(result.data);
+      setTotalPages(result.pagination.pages);
+      setError("");
+    }).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Could not load support tickets");
+    });
+  }, [page]);
+
+  useEffect(() => reload(), [reload]);
+
+  return (
+    <AdminShell>
+      <h1 className="font-display text-4xl">Support tickets</h1>
+      {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
+      <div className="mt-6 grid gap-3">
+        {tickets.length === 0 && !error ? <p className="text-sm text-ink/55">No support tickets.</p> : null}
+        {tickets.map((ticket) => (
+          <SupportTicketCard
+            key={ticket._id}
+            ticket={ticket}
+            onSaved={() => {
+              push({ title: "Support ticket updated" });
+              reload();
+            }}
+            onError={(message) => push({ title: "Could not update ticket", description: message, tone: "err" })}
+          />
+        ))}
+      </div>
+      {totalPages > 1 ? (
+        <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</Button>
+          <span>Page {page} of {totalPages}</span>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)}>Next</Button>
+        </div>
+      ) : null}
+    </AdminShell>
+  );
+}
+
+function SupportTicketCard({
+  ticket,
+  onSaved,
+  onError,
+}: {
+  ticket: SupportTicketRecord;
+  onSaved: () => void;
+  onError: (message: string) => void;
+}) {
+  const [status, setStatus] = useState(ticket.status);
+  const [priority, setPriority] = useState(ticket.priority);
+  const [resolution, setResolution] = useState(ticket.resolution ?? "");
+  const [saving, setSaving] = useState(false);
+  const userEmail = typeof ticket.userId === "string" ? ticket.userId : ticket.userId?.email;
+  const organizationName = typeof ticket.organizationId === "string"
+    ? ticket.organizationId
+    : ticket.organizationId?.name;
+
+  return (
+    <Card className="grid gap-4 p-4 lg:grid-cols-[1fr_auto]">
+      <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="font-medium">{ticket.subject}</h2>
+          <Badge>{ticket.status}</Badge>
+          <Badge>{ticket.priority}</Badge>
+        </div>
+        <p className="mt-2 whitespace-pre-wrap text-sm text-ink/65">{ticket.description}</p>
+        <p className="mt-2 text-xs text-ink/45">
+          {userEmail ?? "Unknown user"}{organizationName ? ` · ${organizationName}` : ""} · {formatDateTime(ticket.createdAt)}
+        </p>
+        <Textarea
+          className="mt-3"
+          placeholder="Resolution or internal response"
+          value={resolution}
+          onChange={(event) => setResolution(event.target.value)}
+        />
+      </div>
+      <div className="flex flex-wrap items-start gap-2 lg:w-64 lg:flex-col">
+        <Select aria-label="Ticket status" value={status} onChange={(event) => setStatus(event.target.value as SupportTicketRecord["status"])}>
+          {["open", "in_progress", "waiting", "resolved", "closed"].map((item) => <option key={item} value={item}>{item}</option>)}
+        </Select>
+        <Select aria-label="Ticket priority" value={priority} onChange={(event) => setPriority(event.target.value as SupportTicketRecord["priority"])}>
+          {["low", "normal", "high", "urgent"].map((item) => <option key={item} value={item}>{item}</option>)}
+        </Select>
+        <Button
+          size="sm"
+          disabled={saving}
+          onClick={async () => {
+            setSaving(true);
+            try {
+              await updateSupportTicket(ticket._id, { status, priority, resolution: resolution.trim() || undefined });
+              onSaved();
+            } catch (err) {
+              onError(err instanceof Error ? err.message : "Try again");
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
+          {saving ? "Saving…" : "Save ticket"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+export function AdminAuditScreen() {
+  const [events, setEvents] = useState<AuditLogRecord[]>([]);
+  const [error, setError] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+
+  useEffect(() => {
+    listAuditEvents(page).then((result) => {
+      setEvents(result.data);
+      setTotalPages(result.pagination.pages);
+      setError("");
+    }).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Could not load audit log");
+    });
+  }, [page]);
+
+  return (
+    <AdminShell>
+      <h1 className="font-display text-4xl">Audit log</h1>
+      <p className="mt-2 text-sm text-ink/55">Recent privileged platform changes and security-sensitive actions.</p>
+      {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
+      <div className="mt-6 overflow-x-auto rounded-3xl border border-ink/8 bg-white/70">
+        <table className="w-full min-w-[800px] text-left text-sm">
+          <thead className="text-xs uppercase tracking-wider text-ink/45">
+            <tr><th className="px-4 py-3">When</th><th className="px-4 py-3">Actor</th><th className="px-4 py-3">Action</th><th className="px-4 py-3">Target</th><th className="px-4 py-3">Reason</th></tr>
+          </thead>
+          <tbody>
+            {events.map((event) => (
+              <tr key={event._id} className="border-t border-ink/8">
+                <td className="px-4 py-3 whitespace-nowrap">{formatDateTime(event.createdAt)}</td>
+                <td className="px-4 py-3">{event.actorEmail}</td>
+                <td className="px-4 py-3">{event.action}</td>
+                <td className="px-4 py-3">{event.targetType}{event.targetId ? ` · ${event.targetId}` : ""}</td>
+                <td className="px-4 py-3">{event.reason ?? "—"}</td>
+              </tr>
+            ))}
+            {events.length === 0 && !error ? <tr><td className="px-4 py-6 text-ink/50" colSpan={5}>No audit events.</td></tr> : null}
+          </tbody>
+        </table>
+      </div>
+      {totalPages > 1 ? (
+        <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</Button>
+          <span>Page {page} of {totalPages}</span>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)}>Next</Button>
+        </div>
+      ) : null}
+    </AdminShell>
+  );
+}
+
+export function AdminSettingsScreen() {
+  const [settings, setSettings] = useState<PlatformSettingsRecord | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const push = useToastStore((state) => state.push);
+
+  useEffect(() => {
+    getPlatformSettings().then(setSettings).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Could not load platform settings");
+    });
+  }, []);
+
+  return (
+    <AdminShell>
+      <h1 className="font-display text-4xl">Platform settings</h1>
+      <p className="mt-2 text-sm text-ink/55">Global booking policy, commission, support and notification configuration.</p>
+      {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
+      {!settings && !error ? <Card className="mt-6 h-40 animate-pulse" /> : null}
+      {settings ? (
+        <form
+          className="mt-6 grid max-w-xl gap-4"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            setSaving(true);
+            try {
+              const saved = await updatePlatformSettings({
+                bookingHoldMinutes: Number(form.get("bookingHoldMinutes")),
+                commissionRateBps: Number(form.get("commissionRateBps")),
+                supportEmail: String(form.get("supportEmail") ?? "").trim() || null,
+                notificationsEnabled: form.get("notificationsEnabled") === "on",
+              });
+              setSettings(saved);
+              push({ title: "Platform settings saved" });
+            } catch (err) {
+              push({
+                title: "Could not save settings",
+                description: err instanceof Error ? err.message : "Try again",
+                tone: "err",
+              });
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
+          <Field label="Booking hold (minutes)" hint="Allowed range: 1–120.">
+            <Input name="bookingHoldMinutes" type="number" min={1} max={120} defaultValue={settings.bookingHoldMinutes} required />
+          </Field>
+          <Field label="Commission (basis points)" hint="100 basis points = 1%.">
+            <Input name="commissionRateBps" type="number" min={0} max={10000} defaultValue={settings.commissionRateBps} required />
+          </Field>
+          <Field label="Support email">
+            <Input name="supportEmail" type="email" defaultValue={settings.supportEmail ?? ""} />
+          </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input name="notificationsEnabled" type="checkbox" defaultChecked={settings.notificationsEnabled} />
+            Enable platform notifications
+          </label>
+          <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Save settings"}</Button>
+        </form>
+      ) : null}
+    </AdminShell>
+  );
+}
