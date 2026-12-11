@@ -1,7 +1,7 @@
 "use client";
 
 import { Form, Formik } from "formik";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AdminShell } from "@/components/layout/admin-shell";
 import { Button } from "@/components/ui/button";
 import { Field, Input, PasswordInput, Select } from "@/components/ui/input";
@@ -18,6 +18,8 @@ import { roleLabel } from "@/lib/roles";
 import type { OrganizationRecord, UserRecord, UserRole } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
 import { useToastStore } from "@/stores/toast-store";
+import { SearchInput } from "@/components/ui/search-input";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 const assignableRoles: UserRole[] = [
   "organization_admin",
@@ -46,23 +48,57 @@ export function AdminTeamScreen() {
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const requestId = useRef(0);
   const superAdmin = actor?.role === "super_admin";
 
-  const reload = useCallback(() => {
-    listUsers(page)
-      .then((res) => {
-        setUsers(res.data);
-        setTotalPages(res.pagination.pages);
-      })
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load users"));
-    listOrganizations()
-      .then(setOrgs)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load organizations"));
-  }, [page]);
+  const loadRecords = useCallback(
+    () => Promise.all([listUsers(page, debouncedSearch), listOrganizations()]),
+    [page, debouncedSearch],
+  );
+
+  const reload = useCallback(async () => {
+    const request = ++requestId.current;
+    try {
+      const [usersResult, organizations] = await loadRecords();
+      if (request !== requestId.current) return;
+      setUsers(usersResult.data);
+      setTotalPages(usersResult.pagination.pages);
+      setOrgs(organizations);
+      setError("");
+    } catch (err) {
+      if (request === requestId.current) {
+        setError(err instanceof Error ? err.message : "Could not load users");
+      }
+    } finally {
+      if (request === requestId.current) setLoading(false);
+    }
+  }, [loadRecords]);
 
   useEffect(() => {
-    reload();
-  }, [reload]);
+    const request = ++requestId.current;
+    loadRecords()
+      .then(([usersResult, organizations]) => {
+        if (request !== requestId.current) return;
+        setUsers(usersResult.data);
+        setTotalPages(usersResult.pagination.pages);
+        setOrgs(organizations);
+        setError("");
+      })
+      .catch((err: unknown) => {
+        if (request === requestId.current) {
+          setError(err instanceof Error ? err.message : "Could not load users");
+        }
+      })
+      .finally(() => {
+        if (request === requestId.current) setLoading(false);
+      });
+    return () => {
+      requestId.current += 1;
+    };
+  }, [loadRecords]);
 
   return (
     <AdminShell>
@@ -71,6 +107,17 @@ export function AdminTeamScreen() {
         Create an organization admin, then give other people the event manager or support agent role. They must sign in again before the new role applies.
       </p>
       {error ? <p className="mt-4 text-sm text-red-600">{error}</p> : null}
+      <SearchInput
+        className="mt-4"
+        placeholder="Search users by name, email, or phone"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
+      />
 
       {superAdmin ? (
         <Formik
@@ -141,29 +188,37 @@ export function AdminTeamScreen() {
                 canManageStatus={superAdmin}
                 onSaved={(title) => {
                   push({ title });
+                  setLoading(true);
                   reload();
                 }}
                 onDeleted={() => {
                   push({ title: `${roleLabel(user.role)} deleted`, description: user.email });
                   if (users.length === 1 && page > 1) {
+                    setLoading(true);
                     setPage((current) => current - 1);
                   } else {
+                    setLoading(true);
                     reload();
                   }
                 }}
                 onError={(message) => push({ title: "Could not complete user action", description: message, tone: "err" })}
               />
             ))}
+            {!loading && users.length === 0 ? (
+              <tr><td colSpan={5} className="px-4 py-8 text-center text-ink/55">
+                {debouncedSearch ? "No users match your search." : "No users found."}
+              </td></tr>
+            ) : null}
           </tbody>
         </table>
       </div>
       {totalPages > 1 ? (
         <div className="mt-4 flex items-center justify-end gap-3 text-sm">
-          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>
             Previous
           </Button>
           <span>Page {page} of {totalPages}</span>
-          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)}>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>
             Next
           </Button>
         </div>

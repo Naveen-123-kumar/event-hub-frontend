@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SearchInput } from "@/components/ui/search-input";
 import {
   broadcastNotification,
   createEvent,
@@ -44,6 +45,7 @@ import { roleLabel } from "@/lib/roles";
 import type { BookingRecord, EventRecord, NotificationRecord, OrganizationRecord, PaymentRecord, UserRecord, UserRole } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
 import { useToastStore } from "@/stores/toast-store";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 const AnalyticsCharts = dynamic(
   () => import("@/components/charts/analytics-charts").then((m) => m.AnalyticsCharts),
@@ -171,6 +173,11 @@ function Stat({ label, value }: { label: string; value: string }) {
 export function AdminEventsScreen() {
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [registrations, setRegistrations] = useState<BookingRecord[]>([]);
+  const [registrationEvent, setRegistrationEvent] = useState<EventRecord | null>(null);
+  const [registrationPage, setRegistrationPage] = useState(1);
+  const [registrationPages, setRegistrationPages] = useState(1);
+  const [registrationSearch, setRegistrationSearch] = useState("");
+  const [registrationLoading, setRegistrationLoading] = useState(false);
   const [dialog, setDialog] = useState<
     | { type: "view"; event: EventRecord }
     | { type: "edit"; event: EventRecord }
@@ -178,6 +185,10 @@ export function AdminEventsScreen() {
   >(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const debouncedRegistrationSearch = useDebouncedValue(registrationSearch.trim());
   const push = useToastStore((s) => s.push);
   const role = useAuthStore((s) => s.user?.role);
   const canEditEvents = role === "super_admin" || role === "organization_admin";
@@ -220,21 +231,10 @@ export function AdminEventsScreen() {
       return;
     }
     if (action === "registrations" && canViewRegistrations) {
-      listEventRegistrations(event._id)
-        .then((data) => {
-          setRegistrations(data.registrations ?? []);
-          push({
-            title: "Registrations",
-            description: `${data.registrations?.length ?? 0} for ${event.title}`,
-          });
-        })
-        .catch((error: unknown) =>
-          push({
-            title: "Could not load registrations",
-            description: error instanceof Error ? error.message : "Try again",
-            tone: "err",
-          }),
-        );
+      setRegistrationSearch("");
+      setRegistrationPage(1);
+      setRegistrationEvent(event);
+      setRegistrationLoading(true);
       return;
     }
     if (!canManageStatus) return;
@@ -257,21 +257,60 @@ export function AdminEventsScreen() {
   }
 
   useEffect(() => {
+    let active = true;
     (role === "event_manager"
-      ? listAssignedEvents(page)
-      : listEvents({ page, liveOnly: true }))
+      ? listAssignedEvents(page, 50, debouncedSearch)
+      : listEvents({ page, q: debouncedSearch, liveOnly: true }))
       .then((res) => {
+        if (!active) return;
         setEvents(res.data);
         setTotalPages(Math.max(1, res.pagination.pages));
       })
-      .catch((error: unknown) =>
+      .catch((error: unknown) => {
+        if (!active) return;
         push({
           title: "Could not load events",
           description: error instanceof Error ? error.message : "Try again",
           tone: "err",
-        }),
-      );
-  }, [page, push, role]);
+        });
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [debouncedSearch, page, push, role]);
+
+  useEffect(() => {
+    if (!registrationEvent) return;
+    let active = true;
+    listEventRegistrations(registrationEvent._id, {
+      page: registrationPage,
+      limit: 20,
+      q: debouncedRegistrationSearch,
+    })
+      .then((result) => {
+        if (!active) return;
+        setRegistrations(result.registrations);
+        setRegistrationPages(result.pagination.pages);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          push({
+            title: "Could not load registrations",
+            description: error instanceof Error ? error.message : "Try again",
+            tone: "err",
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setRegistrationLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [debouncedRegistrationSearch, push, registrationEvent, registrationPage]);
 
   return (
     <AdminShell>
@@ -281,6 +320,17 @@ export function AdminEventsScreen() {
           <Button variant="accent">New event</Button>
         </Link>
       </div>
+      <SearchInput
+        className="mt-4"
+        placeholder="Search events"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
+      />
       <div className="mt-6 overflow-x-auto rounded-3xl border border-ink/8 bg-white/70">
         <table className="w-full min-w-[900px] text-left text-sm">
           <thead className="text-xs uppercase tracking-wider text-ink/45">
@@ -294,10 +344,10 @@ export function AdminEventsScreen() {
             </tr>
           </thead>
           <tbody>
-            {events.length === 0 ? (
+            {!loading && events.length === 0 ? (
               <tr>
                 <td className="px-4 py-6 text-ink/50" colSpan={6}>
-                  No events for this account yet. Create one, and choose an organization if you are a Super Admin.
+                  {debouncedSearch ? "No events match your search." : "No events for this account yet. Create one, and choose an organization if you are a Super Admin."}
                 </td>
               </tr>
             ) : null}
@@ -340,20 +390,43 @@ export function AdminEventsScreen() {
       </div>
       {totalPages > 1 ? (
         <div className="mt-4 flex items-center justify-end gap-3 text-sm">
-          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</Button>
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
           <span>Page {page} of {totalPages}</span>
-          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)}>Next</Button>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
         </div>
       ) : null}
-      {registrations.length ? (
+      {registrationEvent ? (
         <div className="mt-6 grid gap-2">
-          <h2 className="font-display text-2xl">Registrations</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-2xl">Registrations · {registrationEvent.title}</h2>
+            <Button size="sm" variant="outline" onClick={() => setRegistrationEvent(null)}>Close</Button>
+          </div>
+          <SearchInput
+            placeholder="Search booking ID, customer email, or status"
+            value={registrationSearch}
+            loading={registrationLoading || registrationSearch.trim() !== debouncedRegistrationSearch}
+            onChange={(value) => {
+              setRegistrationPage(1);
+              setRegistrationLoading(true);
+              setRegistrationSearch(value);
+            }}
+          />
+          {!registrationLoading && registrations.length === 0 ? (
+            <p className="text-sm text-ink/55">{debouncedRegistrationSearch ? "No registrations match your search." : "No registrations for this event."}</p>
+          ) : null}
           {registrations.map((row) => (
             <Card key={row._id} className="flex items-center justify-between p-4 text-sm">
               <span>{row.bookingNumber}</span>
               <Badge>{row.status}</Badge>
             </Card>
           ))}
+          {registrationPages > 1 ? (
+            <div className="mt-2 flex items-center justify-end gap-3 text-sm">
+              <Button size="sm" variant="outline" disabled={registrationPage <= 1} onClick={() => { setRegistrationLoading(true); setRegistrationPage((value) => value - 1); }}>Previous</Button>
+              <span>Page {registrationPage} of {registrationPages}</span>
+              <Button size="sm" variant="outline" disabled={registrationPage >= registrationPages} onClick={() => { setRegistrationLoading(true); setRegistrationPage((value) => value + 1); }}>Next</Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {dialog?.type === "view" ? (
@@ -720,18 +793,48 @@ export function AdminEventCreateScreen() {
 
 export function AdminBookingsScreen() {
   const [rows, setRows] = useState<BookingRecord[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
   useEffect(() => {
-    listStaffBookings()
-      .then(setRows)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load bookings"));
-  }, []);
+    let active = true;
+    listStaffBookings({ page, limit: 20, q: debouncedSearch })
+      .then((result) => {
+        if (!active) return;
+        setRows(result.data);
+        setTotalPages(result.pagination.pages);
+        setError("");
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : "Could not load bookings");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [debouncedSearch, page]);
   return (
     <AdminShell>
       <h1 className="font-display text-4xl">Bookings</h1>
+      <SearchInput
+        className="mt-4"
+        placeholder="Search booking ID, event, or status"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
+      />
       {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
       <div className="mt-6 grid gap-3">
-        {rows.length === 0 && !error ? <p className="text-sm text-ink/55">No payment transactions.</p> : null}
+        {!loading && rows.length === 0 && !error ? <p className="text-sm text-ink/55">{debouncedSearch ? "No bookings match your search." : "No bookings."}</p> : null}
         {rows.map((row) => (
           <Card key={row._id} className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div>
@@ -745,6 +848,13 @@ export function AdminBookingsScreen() {
           </Card>
         ))}
       </div>
+      {totalPages > 1 ? (
+        <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
+          <span>Page {page} of {totalPages}</span>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
+        </div>
+      ) : null}
     </AdminShell>
   );
 }
@@ -752,23 +862,45 @@ export function AdminBookingsScreen() {
 export function AdminCustomersScreen() {
   const role = useAuthStore((s) => s.user?.role);
   const [rows, setRows] = useState<UserRecord[]>([]);
-  const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
   const push = useToastStore((s) => s.push);
   useEffect(() => {
-    listUsers(1)
-      .then((res) => setRows(res.data))
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load users"));
-  }, []);
-  const filtered = rows.filter((u) => u.email.includes(q.toLowerCase()) || q === "");
+    let active = true;
+    listUsers(page, debouncedSearch)
+      .then((res) => {
+        if (!active) return;
+        setRows(res.data);
+        setTotalPages(res.pagination.pages);
+        setError("");
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : "Could not load users");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [debouncedSearch, page]);
   return (
     <AdminShell>
       <h1 className="font-display text-4xl">Customers</h1>
-      <Input
-        className="mt-4 max-w-sm"
-        placeholder="Search email"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
+      <SearchInput
+        className="mt-4"
+        placeholder="Search name, email, or phone"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
       />
       {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
       <div className="mt-6 overflow-x-auto rounded-3xl border border-ink/8 bg-white/70">
@@ -782,7 +914,7 @@ export function AdminCustomersScreen() {
             </tr>
           </thead>
           <tbody>
-            {filtered.map((user) => (
+            {rows.map((user) => (
               <AdminCustomerRow
                 key={user.id}
                 user={user}
@@ -804,9 +936,21 @@ export function AdminCustomersScreen() {
                 }
               />
             ))}
+            {!loading && rows.length === 0 ? (
+              <tr><td colSpan={4} className="px-4 py-8 text-center text-ink/55">
+                {debouncedSearch ? "No users match your search." : "No users found."}
+              </td></tr>
+            ) : null}
           </tbody>
         </table>
       </div>
+      {totalPages > 1 ? (
+        <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
+          <span>Page {page} of {totalPages}</span>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
+        </div>
+      ) : null}
     </AdminShell>
   );
 }
@@ -956,18 +1100,31 @@ export function AdminPaymentsScreen() {
   const [rows, setRows] = useState<PaymentRecord[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refunds, setRefunds] = useState<Record<string, Awaited<ReturnType<typeof listPaymentRefunds>>>>({});
+  const debouncedSearch = useDebouncedValue(search.trim());
   const push = useToastStore((s) => s.push);
   useEffect(() => {
-    listAdminPayments(page, 20)
+    let active = true;
+    listAdminPayments(page, 20, debouncedSearch)
       .then((result) => {
+        if (!active) return;
         setRows(result.data);
         setTotalPages(result.pagination.pages);
         setError("");
       })
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load payments"));
-  }, [page]);
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : "Could not load payments");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [debouncedSearch, page]);
 
   function downloadCsv() {
     const header = "id,booking,amount,status,createdAt\n";
@@ -990,9 +1147,23 @@ export function AdminPaymentsScreen() {
           Export CSV
         </Button>
       </div>
+      <SearchInput
+        className="mt-4"
+        placeholder="Search booking or payment ID"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
+      />
       <p className="mt-2 text-sm text-ink/55">Showing page {page} of live payment data.</p>
       {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
       <div className="mt-6 grid gap-3">
+        {!loading && rows.length === 0 && !error ? (
+          <p className="text-sm text-ink/55">{debouncedSearch ? "No payments match your search." : "No payments."}</p>
+        ) : null}
         {rows.map((row) => (
           <Card key={row.id} className="flex flex-wrap justify-between gap-3 p-4">
             <div>
@@ -1057,9 +1228,9 @@ export function AdminPaymentsScreen() {
       </div>
       {totalPages > 1 ? (
         <div className="mt-4 flex items-center justify-end gap-3 text-sm">
-          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</Button>
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
           <span>Page {page} of {totalPages}</span>
-          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)}>Next</Button>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
         </div>
       ) : null}
     </AdminShell>
@@ -1068,16 +1239,35 @@ export function AdminPaymentsScreen() {
 
 export function AdminNotificationsScreen() {
   const [rows, setRows] = useState<NotificationRecord[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
   const push = useToastStore((s) => s.push);
   useEffect(() => {
-    listNotifications()
-      .then(setRows)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load notifications"));
-  }, []);
+    let active = true;
+    listNotifications({ page, limit: 20, q: debouncedSearch })
+      .then((result) => {
+        if (!active) return;
+        setRows(result.data);
+        setTotalPages(result.pagination.pages);
+        setError("");
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : "Could not load notifications");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [debouncedSearch, page]);
   return (
     <AdminShell>
       <h1 className="font-display text-4xl">Platform notifications</h1>
@@ -1107,10 +1297,21 @@ export function AdminNotificationsScreen() {
         <Textarea aria-label="Notification message" placeholder="Message" value={body} onChange={(event) => setBody(event.target.value)} required maxLength={2000} />
         <Button type="submit" disabled={sending}>{sending ? "Sending…" : "Send to users"}</Button>
       </form>
+      <SearchInput
+        className="mt-6"
+        placeholder="Search notifications"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
+      />
       {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
       <div className="mt-6 grid gap-3">
-        {rows.length === 0 ? (
-          <p className="text-sm text-ink/55">No notifications.</p>
+        {!loading && rows.length === 0 ? (
+          <p className="text-sm text-ink/55">{debouncedSearch ? "No notifications match your search." : "No notifications."}</p>
         ) : null}
         {rows.map((row) => (
           <Card key={row.id} className="p-4">
@@ -1140,6 +1341,13 @@ export function AdminNotificationsScreen() {
           </Card>
         ))}
       </div>
+      {totalPages > 1 ? (
+        <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
+          <span>Page {page} of {totalPages}</span>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
+        </div>
+      ) : null}
     </AdminShell>
   );
 }

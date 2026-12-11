@@ -7,6 +7,7 @@ import { RequireAuth } from "@/components/layout/require-auth";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import {
   deleteMyAccountRequest,
   dismissNotification,
@@ -21,21 +22,56 @@ import { formatDateTime } from "@/lib/format";
 import { roleLabel } from "@/lib/roles";
 import type { CmsFaq, NotificationRecord } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 export function NotificationsScreen() {
   const [items, setItems] = useState<NotificationRecord[]>([]);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
 
   useEffect(() => {
-    listNotifications().then(setItems);
-  }, []);
+    let active = true;
+    listNotifications({ page, limit: 20, q: debouncedSearch })
+      .then((result) => {
+        if (!active) return;
+        setItems(result.data);
+        setPages(result.pagination.pages);
+        setError("");
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Could not load notifications");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [debouncedSearch, page]);
 
   return (
     <RequireAuth>
       <div className="mx-auto max-w-3xl px-4 py-10">
         <h1 className="font-display text-4xl">Notifications</h1>
+        <SearchInput
+          className="mt-4"
+          placeholder="Search notifications"
+          value={search}
+          loading={loading || search.trim() !== debouncedSearch}
+          onChange={(value) => {
+            setPage(1);
+            setLoading(true);
+            setSearch(value);
+          }}
+        />
+        {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
         <div className="mt-6 grid gap-3">
-          {items.length === 0 ? (
-            <p className="text-sm text-ink/55">No notifications.</p>
+          {!loading && items.length === 0 ? (
+            <p className="text-sm text-ink/55">{debouncedSearch ? "No notifications match your search." : "No notifications."}</p>
           ) : null}
           {items.map((item) => (
             <Card key={item.id} className="p-5">
@@ -73,6 +109,13 @@ export function NotificationsScreen() {
             </Card>
           ))}
         </div>
+        {pages > 1 ? (
+          <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+            <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
+            <span>Page {page} of {pages}</span>
+            <Button size="sm" variant="outline" disabled={page >= pages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
+          </div>
+        ) : null}
       </div>
     </RequireAuth>
   );

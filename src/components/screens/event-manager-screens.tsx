@@ -16,42 +16,52 @@ import {
 } from "@/lib/api/services";
 import type { EventRecord, UserRecord } from "@/lib/types";
 import { useToastStore } from "@/stores/toast-store";
+import { SearchInput } from "@/components/ui/search-input";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 export function EventManagersScreen() {
   const [managers, setManagers] = useState<UserRecord[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const debouncedSearch = useDebouncedValue(search.trim());
   const [showCreate, setShowCreate] = useState(false);
   const [error, setError] = useState("");
   const push = useToastStore((state) => state.push);
 
   useEffect(() => {
     let active = true;
-    listEventManagers(page)
+    listEventManagers(page, debouncedSearch)
       .then((result) => {
         if (!active) return;
         setManagers(result.data);
         setTotalPages(result.pagination.pages);
         setError("");
+        setLoading(false);
       })
       .catch((loadError: unknown) => {
         if (active) {
           setError(loadError instanceof Error ? loadError.message : "Could not load Event Managers");
+          setLoading(false);
         }
       });
     return () => {
       active = false;
     };
-  }, [page]);
+  }, [debouncedSearch, page]);
 
   async function reload() {
+    setLoading(true);
     try {
-      const result = await listEventManagers(page);
+      const result = await listEventManagers(page, debouncedSearch);
       setManagers(result.data);
       setTotalPages(result.pagination.pages);
       setError("");
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Could not load Event Managers");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -68,6 +78,17 @@ export function EventManagersScreen() {
           {showCreate ? "Close" : "Add Event Manager"}
         </Button>
       </div>
+      <SearchInput
+        className="mt-4"
+        placeholder="Search Event Managers by name, email, or phone"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
+      />
 
       {showCreate ? (
         <Formik
@@ -146,10 +167,10 @@ export function EventManagersScreen() {
                 }
               />
             ))}
-            {!error && managers.length === 0 ? (
+            {!loading && !error && managers.length === 0 ? (
               <tr>
                 <td colSpan={5} className="px-4 py-8 text-center text-ink/55">
-                  No Event Managers found for this organization.
+                  {debouncedSearch ? "No Event Managers match your search." : "No Event Managers found for this organization."}
                 </td>
               </tr>
             ) : null}
@@ -159,11 +180,11 @@ export function EventManagersScreen() {
 
       {totalPages > 1 ? (
         <div className="mt-4 flex items-center justify-end gap-3 text-sm">
-          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>
             Previous
           </Button>
           <span>Page {page} of {totalPages}</span>
-          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)}>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>
             Next
           </Button>
         </div>

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Form, Formik } from "formik";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AdminShell } from "@/components/layout/admin-shell";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
@@ -19,6 +19,8 @@ import {
 import type { OrganizationRecord } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
 import { useToastStore } from "@/stores/toast-store";
+import { SearchInput } from "@/components/ui/search-input";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 function slugify(name: string) {
   return name
@@ -31,18 +33,32 @@ function slugify(name: string) {
 export function AdminOrganizationsScreen() {
   const user = useAuthStore((s) => s.user);
   const [rows, setRows] = useState<OrganizationRecord[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const requestId = useRef(0);
   const push = useToastStore((s) => s.push);
   const superAdmin = user?.role === "super_admin";
 
   const reload = useCallback(() => {
-    listOrganizations()
-      .then((items) => {
-        setRows(items);
+    const request = ++requestId.current;
+    listOrganizations({ page, limit: 20, search: debouncedSearch })
+      .then((result) => {
+        if (request !== requestId.current) return;
+        setRows(result.data);
+        setTotalPages(result.pagination.pages);
         setError("");
       })
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load organizations"));
-  }, []);
+      .catch((err: unknown) => {
+        if (request === requestId.current) setError(err instanceof Error ? err.message : "Could not load organizations");
+      })
+      .finally(() => {
+        if (request === requestId.current) setLoading(false);
+      });
+  }, [debouncedSearch, page]);
 
   async function changeStatus(org: OrganizationRecord, status: OrganizationRecord["status"], label: string) {
     const reasonRequired = ["rejected", "suspended", "inactive"].includes(status);
@@ -51,6 +67,7 @@ export function AdminOrganizationsScreen() {
     try {
       await updateOrganizationStatus(org._id, status, reason?.trim());
       push({ title: `Organization ${label.toLowerCase()}`, description: org.name });
+      setLoading(true);
       reload();
     } catch (err) {
       push({
@@ -78,6 +95,17 @@ export function AdminOrganizationsScreen() {
       <p className="mt-2 text-sm text-ink/55">
         A Super Admin creates an organization. Its admin, event managers, and events hang off that id.
       </p>
+      <SearchInput
+        className="mt-4"
+        placeholder="Search organization name, slug, email, or phone"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
+      />
       {error ? <p className="mt-4 text-sm text-red-600">{error}</p> : null}
       <div className="mt-6 overflow-x-auto rounded-3xl border border-ink/8 bg-white/70">
         <table className="w-full min-w-[640px] text-left text-sm">
@@ -90,10 +118,10 @@ export function AdminOrganizationsScreen() {
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 ? (
+            {!loading && rows.length === 0 ? (
               <tr>
                 <td className="px-4 py-6 text-ink/50" colSpan={4}>
-                  {error ? "Organizations could not be loaded." : "No organizations yet."}
+                  {error ? "Organizations could not be loaded." : debouncedSearch ? "No organizations match your search." : "No organizations yet."}
                 </td>
               </tr>
             ) : null}
@@ -145,6 +173,7 @@ export function AdminOrganizationsScreen() {
                           try {
                             await deleteOrganization(org._id);
                             push({ title: "Organization deleted", description: org.name });
+                            setLoading(true);
                             reload();
                           } catch (err) {
                             push({
@@ -159,6 +188,13 @@ export function AdminOrganizationsScreen() {
                       </Button>
                     ) : null}
                   </div>
+                  {totalPages > 1 ? (
+                    <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+                      <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
+                      <span>Page {page} of {totalPages}</span>
+                      <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
+                    </div>
+                  ) : null}
                 </td>
               </tr>
             ))}

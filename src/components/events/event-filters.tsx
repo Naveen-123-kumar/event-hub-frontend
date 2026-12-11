@@ -2,7 +2,8 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Input, Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { mockCities } from "@/lib/mocks/data";
 
@@ -14,7 +15,7 @@ export function EventFilters() {
   const [city, setCity] = useState(params.get("city") ?? "");
   const [sort, setSort] = useState(params.get("sort") ?? "startDate");
   const [status, setStatus] = useState(params.get("status") ?? "");
-  const debouncedQ = useDebouncedValue(q, 400);
+  const debouncedQ = useDebouncedValue(q.trim());
   const skipFirst = useRef(true);
 
   useEffect(() => {
@@ -33,11 +34,13 @@ export function EventFilters() {
 
   return (
     <div className="grid w-full min-w-0 gap-2 sm:grid-cols-2 lg:w-[40rem] lg:grid-cols-4">
-      <Input
+      <SearchInput
+        className="max-w-none"
         placeholder="Search title, venue, city"
         value={q}
-        onChange={(e) => setQ(e.target.value)}
-        aria-label="Search events"
+        loading={q.trim() !== debouncedQ}
+        onChange={setQ}
+        ariaLabel="Search events"
       />
       <Select value={city} onChange={(e) => setCity(e.target.value)} aria-label="Filter city">
         <option value="">All cities</option>

@@ -7,7 +7,8 @@ import { EventCard } from "@/components/events/event-card";
 import { EventDateTime } from "@/components/events/event-date-time";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
-import { Input, Select } from "@/components/ui/input";
+import { Select } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import { EmptyState, Skeleton } from "@/components/ui/skeleton";
 import { getEvent, getEventTickets, listEvents } from "@/lib/api/services";
 import { mockCities } from "@/lib/mocks/data";
@@ -17,9 +18,11 @@ import type { CartItem, EventRecord, TicketRecord } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
 import { useToastStore } from "@/stores/toast-store";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 export function EventListScreen() {
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q.trim());
   const [city, setCity] = useState("");
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -27,14 +30,20 @@ export function EventListScreen() {
   const [pages, setPages] = useState(1);
 
   useEffect(() => {
-    setLoading(true);
-    listEvents({ q, city: city || undefined, page })
+    let active = true;
+    listEvents({ q: debouncedQ, city: city || undefined, page })
       .then((res) => {
+        if (!active) return;
         setEvents(res.data);
         setPages(res.pagination.pages);
       })
-      .finally(() => setLoading(false));
-  }, [q, city, page]);
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [debouncedQ, city, page]);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
@@ -44,18 +53,21 @@ export function EventListScreen() {
           <h1 className="font-display text-4xl sm:text-5xl">What is on</h1>
         </div>
         <div className="flex w-full flex-col gap-2 sm:flex-row md:w-auto">
-          <Input
+          <SearchInput
             placeholder="Search title or city"
             value={q}
-            onChange={(e) => {
+            loading={loading || q.trim() !== debouncedQ}
+            onChange={(value) => {
               setPage(1);
-              setQ(e.target.value);
+              setLoading(true);
+              setQ(value);
             }}
           />
           <Select
             value={city}
             onChange={(e) => {
               setPage(1);
+              setLoading(true);
               setCity(e.target.value);
             }}
           >
@@ -75,10 +87,10 @@ export function EventListScreen() {
         <EmptyState title="No rooms tonight" body="Try another city or clear the search." />
       ) : null}
       <div className="mt-8 flex justify-center gap-2">
-        <Button variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+        <Button variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((p) => p - 1); }}>
           Previous
         </Button>
-        <Button variant="outline" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
+        <Button variant="outline" disabled={page >= pages} onClick={() => { setLoading(true); setPage((p) => p + 1); }}>
           Next
         </Button>
       </div>

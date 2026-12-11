@@ -1,26 +1,26 @@
-import { describe, expect, it, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useDebouncedValue } from "./use-debounced-value";
 
-function debounce<T>(fn: (value: T) => void, ms: number) {
-  let handle: ReturnType<typeof setTimeout> | undefined;
-  return (value: T) => {
-    if (handle) clearTimeout(handle);
-    handle = setTimeout(() => fn(value), ms);
-  };
-}
+afterEach(() => {
+  vi.useRealTimers();
+});
 
-describe("search debounce", () => {
-  it("fires once after the quiet period", () => {
+describe("useDebouncedValue", () => {
+  it("uses only the latest value after the quiet period", () => {
     vi.useFakeTimers();
-    const spy = vi.fn();
-    const run = debounce(spy, 300);
-    run("j");
-    run("ja");
-    run("jaz");
-    vi.advanceTimersByTime(299);
-    expect(spy).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(spy).toHaveBeenCalledOnce();
-    expect(spy).toHaveBeenCalledWith("jaz");
-    vi.useRealTimers();
+    const { result, rerender } = renderHook(
+      ({ value }) => useDebouncedValue(value),
+      { initialProps: { value: "" } },
+    );
+
+    rerender({ value: "j" });
+    rerender({ value: "ja" });
+    rerender({ value: "jaz" });
+
+    act(() => vi.advanceTimersByTime(399));
+    expect(result.current).toBe("");
+    act(() => vi.advanceTimersByTime(1));
+    expect(result.current).toBe("jaz");
   });
 });

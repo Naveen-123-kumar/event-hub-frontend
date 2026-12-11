@@ -7,8 +7,9 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Field, Input, PasswordInput, Select } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import { RequireAuth } from "@/components/layout/require-auth";
-import { createBooking, createPayment, getBooking, verifyPayment } from "@/lib/api/services";
+import { createBooking, createPayment, getBooking, listMyBookings, verifyPayment } from "@/lib/api/services";
 import { axiosMessage } from "@/lib/http/axios-client";
 import { paymentSchema } from "@/lib/validation/schemas";
 import { bookingTotal } from "@/lib/booking-math";
@@ -16,6 +17,7 @@ import { formatCurrency, formatDateTime } from "@/lib/format";
 import { createIdempotencyKey } from "@/lib/idempotency";
 import { useCartStore } from "@/stores/cart-store";
 import { useToastStore } from "@/stores/toast-store";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 type RazorpaySuccess = {
   razorpay_order_id: string;
@@ -411,21 +413,53 @@ export function ConfirmationScreen() {
 export function BookingsScreen() {
   const [rows, setRows] = useState<Awaited<ReturnType<typeof getBooking>>[]>([]);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [error, setError] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
 
   useEffect(() => {
-    import("@/lib/api/services").then(({ listMyBookings }) =>
-      listMyBookings()
-        .then(setRows)
-        .finally(() => setLoading(false)),
-    );
-  }, []);
+    let active = true;
+    listMyBookings({ page, limit: 20, q: debouncedSearch })
+      .then((result) => {
+        if (!active || Array.isArray(result)) return;
+        setRows(result.data);
+        setPages(result.pagination.pages);
+        setError("");
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Could not load bookings");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [debouncedSearch, page]);
 
   return (
     <RequireAuth>
       <div className="mx-auto max-w-5xl px-4 py-10">
         <h1 className="font-display text-4xl">My bookings</h1>
+        <SearchInput
+          className="mt-4"
+          placeholder="Search booking ID, event, or status"
+          value={search}
+          loading={loading || search.trim() !== debouncedSearch}
+          onChange={(value) => {
+            setPage(1);
+            setLoading(true);
+            setSearch(value);
+          }}
+        />
+        {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
         <div className="mt-6 grid gap-3">
           {loading ? <p>Loading…</p> : null}
+          {!loading && rows.length === 0 && !error ? (
+            <p className="text-sm text-ink/55">{debouncedSearch ? "No bookings match your search." : "No bookings yet."}</p>
+          ) : null}
           {rows.map((booking) => (
             <Link key={booking._id} href={`/bookings/${booking._id}`}>
               <Card className="flex flex-col gap-2 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -445,6 +479,13 @@ export function BookingsScreen() {
             </Link>
           ))}
         </div>
+        {pages > 1 ? (
+          <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+            <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
+            <span>Page {page} of {pages}</span>
+            <Button size="sm" variant="outline" disabled={page >= pages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
+          </div>
+        ) : null}
       </div>
     </RequireAuth>
   );

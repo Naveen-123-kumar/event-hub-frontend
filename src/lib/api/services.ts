@@ -237,11 +237,33 @@ function asOrganization(row: OrganizationRecord & { id?: string }): Organization
   return { ...row, _id: row._id ?? row.id ?? "" };
 }
 
-export async function listOrganizations() {
+export async function listOrganizations(): Promise<OrganizationRecord[]>;
+export async function listOrganizations(query: {
+  page: number;
+  limit: number;
+  search?: string;
+}): Promise<Paginated<OrganizationRecord>>;
+export async function listOrganizations(query?: {
+  page: number;
+  limit: number;
+  search?: string;
+}): Promise<OrganizationRecord[] | Paginated<OrganizationRecord>> {
   try {
-    const { data } = await apiClient.get("/organizations");
+    const { data } = await apiClient.get("/organizations", query ? { params: query } : undefined);
     const rows = (data?.data ?? []) as Array<OrganizationRecord & { id?: string }>;
-    return rows.map(asOrganization);
+    if (!query) return rows.map(asOrganization);
+    if (!data.pagination || typeof data.pagination.total !== "number") {
+      throw new Error("The API returned invalid organization pagination data");
+    }
+    return {
+      data: rows.map(asOrganization),
+      pagination: {
+        page: Number(data.pagination.page) || query.page,
+        limit: Number(data.pagination.limit) || query.limit,
+        total: data.pagination.total,
+        pages: Math.max(1, Number(data.pagination.pages) || 1),
+      },
+    };
   } catch (error) {
     throw new Error(axiosMessage(error));
   }
@@ -430,10 +452,10 @@ export async function listEvents(opts?: {
   });
 }
 
-export async function listAssignedEvents(page = 1, limit = 50) {
+export async function listAssignedEvents(page = 1, limit = 50, q?: string) {
   try {
     return await paginatedData<EventRecord>(
-      apiClient.get("/events", { params: { page, limit } }),
+      apiClient.get("/events", { params: { page, limit, q } }),
     );
   } catch (error) {
     throw new Error(axiosMessage(error));
@@ -467,15 +489,24 @@ export async function getEventTickets(eventId: string) {
   return local;
 }
 
-export async function listManagedEventTickets(eventId: string) {
+export async function listManagedEventTickets(
+  eventId: string,
+  query: { page?: number; limit?: number; q?: string } = {},
+) {
   try {
     const { data } = await apiClient.get(`/tickets/events/${eventId}`, {
-      params: { page: 1, limit: 100 },
+      params: { page: query.page ?? 1, limit: query.limit ?? 50, q: query.q },
     });
     if (!Array.isArray(data?.data)) {
       throw new Error("The API returned invalid ticket data");
     }
-    return data.data as TicketRecord[];
+    if (!data.pagination) {
+      throw new Error("The API returned invalid ticket pagination data");
+    }
+    return {
+      data: data.data as TicketRecord[],
+      pagination: data.pagination as Paginated<TicketRecord>["pagination"],
+    };
   } catch (error) {
     throw new Error(axiosMessage(error));
   }
@@ -573,20 +604,40 @@ export async function uploadEventImage(file: File) {
   return prepared.imageUrl;
 }
 
-export async function listEventRegistrations(eventId: string) {
+export async function listEventRegistrations(
+  eventId: string,
+  query: { page?: number; limit?: number; q?: string } = {},
+) {
   requireStoredEvent(eventId);
   try {
-    return await bffData<{ title: string; registrations: BookingRecord[] }>(
-      apiClient.get(`/events/${eventId}/registrations`),
+    return await bffData<{
+      title: string;
+      registrations: BookingRecord[];
+      pagination: Paginated<BookingRecord>["pagination"];
+    }>(
+      apiClient.get(`/events/${eventId}/registrations`, {
+        params: { page: query.page ?? 1, limit: query.limit ?? 50, q: query.q },
+      }),
     );
   } catch (error) {
     throw new Error(axiosMessage(error));
   }
 }
 
-export async function listStaffBookings() {
-  const { data } = await apiClient.get("/bookings");
-  return (data?.data ?? []) as BookingRecord[];
+export async function listStaffBookings(query: {
+  page?: number;
+  limit?: number;
+  q?: string;
+} = {}) {
+  try {
+    return await paginatedData<BookingRecord>(
+      apiClient.get("/bookings", {
+        params: { page: query.page ?? 1, limit: query.limit ?? 20, q: query.q },
+      }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
 }
 
 export async function getPlatformReport() {
@@ -656,9 +707,35 @@ export async function createBooking(eventId: string, items: CartItem[]) {
   return holdCatalogBooking(eventId, items);
 }
 
-export async function listMyBookings() {
+export async function listMyBookings(): Promise<BookingRecord[]>;
+export async function listMyBookings(query: {
+  page: number;
+  limit: number;
+  q?: string;
+}): Promise<Paginated<BookingRecord>>;
+export async function listMyBookings(query?: {
+  page: number;
+  limit: number;
+  q?: string;
+}): Promise<BookingRecord[] | Paginated<BookingRecord>> {
+  if (!(await isLiveApi())) {
+    if (!query) return mockBookings;
+    const term = query.q?.trim().toLowerCase();
+    const rows = term
+      ? mockBookings.filter((booking) =>
+          [booking.bookingNumber, booking.eventTitle, booking.status, booking.paymentStatus]
+            .some((value) => value?.toLowerCase().includes(term)),
+        )
+      : mockBookings;
+    return paginate(rows, query.page, query.limit);
+  }
   if (await isLiveApi()) {
     try {
+      if (query) {
+        return await paginatedData<BookingRecord>(
+          apiClient.get("/bookings/me", { params: query }),
+        );
+      }
       const rows = await bffData<BookingRecord[]>(apiClient.get("/bookings/me"));
       return catalogIfEmpty(Array.isArray(rows) ? rows : [], mockBookings);
     } catch {
@@ -755,10 +832,10 @@ export async function verifyPayment(payload: {
   return { success: true, booking };
 }
 
-export async function listUsers(page = 1) {
+export async function listUsers(page = 1, search?: string) {
   if (await isLiveApi()) {
     try {
-      const { data } = await apiClient.get(`/users?page=${page}&limit=20`);
+      const { data } = await apiClient.get("/users", { params: { page, limit: 20, search } });
       const rows = ((data.data ?? []) as Array<UserRecord & { _id?: string }>).map((row) => ({
         ...row,
         id: row.id ?? String(row._id ?? ""),
@@ -786,13 +863,21 @@ export async function listUsers(page = 1) {
       throw new Error(axiosMessage(error));
     }
   }
-  return paginate(mockUsers, page, 20);
+  const term = search?.trim().toLowerCase();
+  const filtered = term
+    ? mockUsers.filter((user) =>
+        [user.email, user.name, user.phone, user.role]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(term)),
+      )
+    : mockUsers;
+  return paginate(filtered, page, 20);
 }
 
-export async function listEventManagers(page = 1) {
+export async function listEventManagers(page = 1, search?: string) {
   try {
     const { data } = await apiClient.get("/users/event-managers", {
-      params: { page, limit: 20 },
+      params: { page, limit: 20, search },
     });
     const rows = ((data.data ?? []) as Array<UserRecord & { _id?: string }>).map((row) => ({
       ...row,
@@ -909,9 +994,9 @@ export async function listPayments() {
   return (await listAdminPayments(1, 100)).data;
 }
 
-export async function listAdminPayments(page = 1, limit = 20) {
+export async function listAdminPayments(page = 1, limit = 20, q?: string) {
   try {
-    return await paginatedData<PaymentRecord>(apiClient.get("/payments", { params: { page, limit } }));
+    return await paginatedData<PaymentRecord>(apiClient.get("/payments", { params: { page, limit, q } }));
   } catch (error) {
     throw new Error(axiosMessage(error));
   }
@@ -962,16 +1047,18 @@ export async function listRolePermissions() {
   }
 }
 
-export async function listEventReports() {
+export async function listEventReports(query: { page?: number; limit?: number; q?: string } = {}) {
   try {
-    return await bffData<Array<{
+    return await paginatedData<{
       _id: string;
       eventId: { _id: string; title: string; organizationId: string; status: string };
       reporterId: { _id: string; email: string };
       reason: string;
       status: string;
       createdAt: string;
-    }>>(apiClient.get("/events/reports"));
+    }>(apiClient.get("/events/reports", {
+      params: { page: query.page ?? 1, limit: query.limit ?? 20, q: query.q },
+    }));
   } catch (error) {
     throw new Error(axiosMessage(error));
   }
@@ -988,10 +1075,10 @@ export async function reviewEventReport(
   }
 }
 
-export async function listSupportTickets(page = 1) {
+export async function listSupportTickets(page = 1, q?: string) {
   try {
     return await paginatedData<SupportTicketRecord>(
-      apiClient.get("/support/tickets", { params: { page, limit: 50 } }),
+      apiClient.get("/support/tickets", { params: { page, limit: 50, q } }),
     );
   } catch (error) {
     throw new Error(axiosMessage(error));
@@ -1009,10 +1096,10 @@ export async function updateSupportTicket(
   }
 }
 
-export async function listAuditEvents(page = 1) {
+export async function listAuditEvents(page = 1, q?: string) {
   try {
     return await paginatedData<AuditLogRecord>(
-      apiClient.get("/audit", { params: { page, limit: 50 } }),
+      apiClient.get("/audit", { params: { page, limit: 50, q } }),
     );
   } catch (error) {
     throw new Error(axiosMessage(error));
@@ -1037,17 +1124,37 @@ export async function updatePlatformSettings(
   }
 }
 
-export async function listNotifications() {
-  if (!(await isLiveApi())) return [];
+export async function listNotifications(): Promise<NotificationRecord[]>;
+export async function listNotifications(query: {
+  page: number;
+  limit: number;
+  q?: string;
+}): Promise<Paginated<NotificationRecord>>;
+export async function listNotifications(query?: {
+  page: number;
+  limit: number;
+  q?: string;
+}): Promise<NotificationRecord[] | Paginated<NotificationRecord>> {
+  if (!(await isLiveApi())) {
+    return query
+      ? {
+          data: [],
+          pagination: { page: query.page, limit: query.limit, total: 0, pages: 1 },
+        }
+      : [];
+  }
   try {
     const result = await paginatedData<NotificationRecord & { _id?: string; readAt?: string }>(
-      apiClient.get("/notifications", { params: { page: 1, limit: 50 } }),
+      apiClient.get("/notifications", {
+        params: query ?? { page: 1, limit: 50 },
+      }),
     );
-    return result.data.map((item) => ({
+    const data = result.data.map((item) => ({
       ...item,
       id: item.id ?? item._id ?? "",
       read: Boolean(item.readAt),
     }));
+    return query ? { ...result, data } : data;
   } catch (error) {
     throw new Error(axiosMessage(error));
   }

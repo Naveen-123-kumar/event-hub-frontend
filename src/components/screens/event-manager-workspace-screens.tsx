@@ -7,6 +7,7 @@ import { AdminShell } from "@/components/layout/admin-shell";
 import { Badge, Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import {
   createTicket,
   deleteTicketRequest,
@@ -23,6 +24,7 @@ import {
 import { formatDateTime } from "@/lib/format";
 import type { BookingRecord, EventRecord, TicketRecord } from "@/lib/types";
 import { useToastStore } from "@/stores/toast-store";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 export function EventManagerDashboardScreen() {
   const [events, setEvents] = useState<EventRecord[]>([]);
@@ -94,8 +96,13 @@ export function EventManagerRegistrationsScreen() {
   const [eventId, setEventId] = useState("");
   const [registrations, setRegistrations] = useState<BookingRecord[]>([]);
   const [registrationsEventId, setRegistrationsEventId] = useState("");
+  const [registrationPage, setRegistrationPage] = useState(1);
+  const [registrationPages, setRegistrationPages] = useState(1);
+  const [registrationSearch, setRegistrationSearch] = useState("");
+  const [registrationLoading, setRegistrationLoading] = useState(false);
   const [error, setError] = useState("");
-  const loading = Boolean(eventId && registrationsEventId !== eventId && !error);
+  const debouncedRegistrationSearch = useDebouncedValue(registrationSearch.trim());
+  const loading = Boolean(eventId && registrationsEventId !== eventId && !error) || registrationLoading;
 
   useEffect(() => {
     let active = true;
@@ -123,10 +130,15 @@ export function EventManagerRegistrationsScreen() {
       return;
     }
     let active = true;
-    listEventRegistrations(eventId)
+    listEventRegistrations(eventId, {
+      page: registrationPage,
+      limit: 50,
+      q: debouncedRegistrationSearch,
+    })
       .then((result) => {
         if (!active) return;
         setRegistrations(result.registrations ?? []);
+        setRegistrationPages(result.pagination.pages);
         setRegistrationsEventId(eventId);
         setError("");
       })
@@ -134,11 +146,14 @@ export function EventManagerRegistrationsScreen() {
         if (active) {
           setError(loadError instanceof Error ? loadError.message : "Could not load event registrations");
         }
+      })
+      .finally(() => {
+        if (active) setRegistrationLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [eventId]);
+  }, [debouncedRegistrationSearch, eventId, registrationPage]);
 
   return (
     <AdminShell>
@@ -148,6 +163,8 @@ export function EventManagerRegistrationsScreen() {
         <Field label="Assigned event">
           <Select value={eventId} onChange={(event) => {
             setError("");
+            setRegistrationPage(1);
+            setRegistrationLoading(true);
             setEventId(event.target.value);
           }} disabled={!events.length}>
             {events.map((event) => <option key={event._id} value={event._id}>{event.title}</option>)}
@@ -161,11 +178,22 @@ export function EventManagerRegistrationsScreen() {
           </div>
         ) : null}
       </div>
+      <SearchInput
+        className="mt-4"
+        placeholder="Search booking ID, customer email, or status"
+        value={registrationSearch}
+        loading={loading || registrationSearch.trim() !== debouncedRegistrationSearch}
+        onChange={(value) => {
+          setRegistrationPage(1);
+          setRegistrationLoading(true);
+          setRegistrationSearch(value);
+        }}
+      />
       {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
       {loading ? <p className="mt-4 text-sm text-ink/55">Loading registrations…</p> : null}
       <div className="mt-6 grid gap-3">
         {!loading && !error && eventId && registrationsEventId === eventId && registrations.length === 0 ? (
-          <p className="text-sm text-ink/55">No registrations for this event.</p>
+          <p className="text-sm text-ink/55">{debouncedRegistrationSearch ? "No registrations match your search." : "No registrations for this event."}</p>
         ) : null}
         {registrationsEventId === eventId ? registrations.map((registration) => (
           <Card key={registration._id} className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -177,6 +205,13 @@ export function EventManagerRegistrationsScreen() {
           </Card>
         )) : null}
       </div>
+      {registrationPages > 1 ? (
+        <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+          <Button size="sm" variant="outline" disabled={registrationPage <= 1} onClick={() => { setRegistrationLoading(true); setRegistrationPage((page) => page - 1); }}>Previous</Button>
+          <span>Page {registrationPage} of {registrationPages}</span>
+          <Button size="sm" variant="outline" disabled={registrationPage >= registrationPages} onClick={() => { setRegistrationLoading(true); setRegistrationPage((page) => page + 1); }}>Next</Button>
+        </div>
+      ) : null}
     </AdminShell>
   );
 }
@@ -187,6 +222,10 @@ export function EventManagerTicketsScreen() {
   const [eventPages, setEventPages] = useState(1);
   const [eventId, setEventId] = useState("");
   const [tickets, setTickets] = useState<TicketRecord[]>([]);
+  const [ticketPage, setTicketPage] = useState(1);
+  const [ticketPages, setTicketPages] = useState(1);
+  const [ticketSearch, setTicketSearch] = useState("");
+  const [ticketLoading, setTicketLoading] = useState(false);
   const [ticketRequest, setTicketRequest] = useState<{
     eventId: string;
     status: "loaded" | "error";
@@ -195,6 +234,7 @@ export function EventManagerTicketsScreen() {
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [ticketRefresh, setTicketRefresh] = useState(0);
+  const debouncedTicketSearch = useDebouncedValue(ticketSearch.trim());
   const [dateErrors, setDateErrors] = useState<{
     saleStartDate?: string;
     saleEndDate?: string;
@@ -225,10 +265,15 @@ export function EventManagerTicketsScreen() {
   useEffect(() => {
     if (!eventId) return;
     let active = true;
-    listManagedEventTickets(eventId)
+    listManagedEventTickets(eventId, {
+      page: ticketPage,
+      limit: 50,
+      q: debouncedTicketSearch,
+    })
       .then((result) => {
         if (!active) return;
-        setTickets(result);
+        setTickets(result.data);
+        setTicketPages(result.pagination.pages);
         setTicketRequest({ eventId, status: "loaded" });
         setError("");
       })
@@ -236,14 +281,17 @@ export function EventManagerTicketsScreen() {
         if (!active) return;
         setTicketRequest({ eventId, status: "error" });
         setError(loadError instanceof Error ? loadError.message : "Could not load tickets");
+      })
+      .finally(() => {
+        if (active) setTicketLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [eventId, ticketRefresh]);
+  }, [debouncedTicketSearch, eventId, ticketPage, ticketRefresh]);
 
   const selectedEvent = events.find((event) => event._id === eventId);
-  const loading = Boolean(eventId && ticketRequest?.eventId !== eventId);
+  const loading = ticketLoading || Boolean(eventId && ticketRequest?.eventId !== eventId);
 
   async function submitTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -276,6 +324,7 @@ export function EventManagerTicketsScreen() {
       formElement.reset();
       setDateErrors({});
       push({ title: "Ticket created" });
+      setTicketLoading(true);
       setTicketRefresh((version) => version + 1);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Could not create ticket");
@@ -297,7 +346,7 @@ export function EventManagerTicketsScreen() {
       </div>
       <div className="mt-6 flex flex-wrap items-end gap-3">
         <Field label="Assigned event">
-          <Select value={eventId} onChange={(event) => setEventId(event.target.value)} disabled={!events.length}>
+          <Select value={eventId} onChange={(event) => { setTicketPage(1); setTicketLoading(true); setEventId(event.target.value); }} disabled={!events.length}>
             {events.map((event) => <option key={event._id} value={event._id}>{event.title}</option>)}
           </Select>
         </Field>
@@ -309,6 +358,17 @@ export function EventManagerTicketsScreen() {
           </div>
         ) : null}
       </div>
+      <SearchInput
+        className="mt-4"
+        placeholder="Search tickets by name"
+        value={ticketSearch}
+        loading={loading || ticketSearch.trim() !== debouncedTicketSearch}
+        onChange={(value) => {
+          setTicketPage(1);
+          setTicketLoading(true);
+          setTicketSearch(value);
+        }}
+      />
       {showCreate && selectedEvent ? (
         <form className="mt-5 grid max-w-2xl gap-4 rounded-3xl border border-ink/8 bg-white/70 p-5 sm:grid-cols-2" onSubmit={submitTicket}>
           <h2 className="font-display text-2xl sm:col-span-2">New ticket for {selectedEvent.title}</h2>
@@ -362,21 +422,30 @@ export function EventManagerTicketsScreen() {
                 eventStartDate={selectedEvent?.startDate ?? ""}
                 onSaved={() => {
                   push({ title: "Ticket updated" });
+                  setTicketLoading(true);
                   setTicketRefresh((version) => version + 1);
                 }}
                 onDeleted={() => {
                   push({ title: "Ticket deleted" });
+                  setTicketLoading(true);
                   setTicketRefresh((version) => version + 1);
                 }}
                 onError={(message) => push({ title: "Could not update ticket", description: message, tone: "err" })}
               />
             )) : null}
-            {ticketRequest?.eventId === eventId && ticketRequest.status === "loaded" && tickets.length === 0 ? (
-              <tr><td colSpan={8} className="px-4 py-7 text-center text-ink/55">No tickets for this event.</td></tr>
+            {!loading && ticketRequest?.eventId === eventId && ticketRequest.status === "loaded" && tickets.length === 0 ? (
+              <tr><td colSpan={8} className="px-4 py-7 text-center text-ink/55">{debouncedTicketSearch ? "No tickets match your search." : "No tickets for this event."}</td></tr>
             ) : null}
           </tbody>
         </table>
       </div>
+      {ticketPages > 1 ? (
+        <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+          <Button size="sm" variant="outline" disabled={ticketPage <= 1} onClick={() => { setTicketLoading(true); setTicketPage((page) => page - 1); }}>Previous</Button>
+          <span>Page {ticketPage} of {ticketPages}</span>
+          <Button size="sm" variant="outline" disabled={ticketPage >= ticketPages} onClick={() => { setTicketLoading(true); setTicketPage((page) => page + 1); }}>Next</Button>
+        </div>
+      ) : null}
     </AdminShell>
   );
 }

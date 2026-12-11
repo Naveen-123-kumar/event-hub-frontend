@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AdminShell } from "@/components/layout/admin-shell";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import {
   getPlatformSettings,
   listAuditEvents,
@@ -24,6 +25,7 @@ import type {
 import { formatDateTime } from "@/lib/format";
 import { roleLabel } from "@/lib/roles";
 import { useToastStore } from "@/stores/toast-store";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 type EventReport = {
   _id: string;
@@ -36,19 +38,33 @@ type EventReport = {
 
 export function AdminEventReportsScreen() {
   const [reports, setReports] = useState<EventReport[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const requestId = useRef(0);
   const push = useToastStore((state) => state.push);
 
   const reload = useCallback(() => {
-    listEventReports().then((items) => {
-      setReports(items);
+    const request = ++requestId.current;
+    listEventReports({ page, limit: 20, q: debouncedSearch }).then((result) => {
+      if (request !== requestId.current) return;
+      setReports(result.data);
+      setTotalPages(result.pagination.pages);
       setError("");
     }).catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : "Could not load event reports");
+      if (request === requestId.current) setError(err instanceof Error ? err.message : "Could not load event reports");
+    }).finally(() => {
+      if (request === requestId.current) setLoading(false);
     });
-  }, []);
+  }, [debouncedSearch, page]);
 
-  useEffect(() => reload(), [reload]);
+  useEffect(() => {
+    reload();
+    return () => { requestId.current += 1; };
+  }, [reload]);
 
   async function review(
     report: EventReport,
@@ -62,6 +78,7 @@ export function AdminEventReportsScreen() {
     try {
       await reviewEventReport(report._id, { status, reviewNote: reviewNote?.trim() || undefined, eventAction });
       push({ title: status === "dismissed" ? "Report dismissed" : "Event action recorded" });
+      setLoading(true);
       reload();
     } catch (err) {
       push({
@@ -76,9 +93,20 @@ export function AdminEventReportsScreen() {
     <AdminShell>
       <h1 className="font-display text-4xl">Event reports</h1>
       <p className="mt-2 text-sm text-ink/55">Review reports submitted against events across the platform.</p>
+      <SearchInput
+        className="mt-4"
+        placeholder="Search event title, report, or reporter email"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
+      />
       {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
       <div className="mt-6 grid gap-3">
-        {reports.length === 0 && !error ? <p className="text-sm text-ink/55">No reports to review.</p> : null}
+        {!loading && reports.length === 0 && !error ? <p className="text-sm text-ink/55">{debouncedSearch ? "No reports match your search." : "No reports to review."}</p> : null}
         {reports.map((report) => (
           <Card key={report._id} className="flex flex-wrap items-start justify-between gap-4 p-4">
             <div className="min-w-[220px] flex-1">
@@ -107,6 +135,13 @@ export function AdminEventReportsScreen() {
           </Card>
         ))}
       </div>
+      {totalPages > 1 ? (
+        <div className="mt-4 flex items-center justify-end gap-3 text-sm">
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
+          <span>Page {page} of {totalPages}</span>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
+        </div>
+      ) : null}
     </AdminShell>
   );
 }
@@ -150,32 +185,55 @@ export function AdminSupportScreen() {
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const requestId = useRef(0);
   const push = useToastStore((state) => state.push);
 
   const reload = useCallback(() => {
-    listSupportTickets(page).then((result) => {
+    const request = ++requestId.current;
+    listSupportTickets(page, debouncedSearch).then((result) => {
+      if (request !== requestId.current) return;
       setTickets(result.data);
       setTotalPages(result.pagination.pages);
       setError("");
     }).catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : "Could not load support tickets");
+      if (request === requestId.current) setError(err instanceof Error ? err.message : "Could not load support tickets");
+    }).finally(() => {
+      if (request === requestId.current) setLoading(false);
     });
-  }, [page]);
+  }, [debouncedSearch, page]);
 
-  useEffect(() => reload(), [reload]);
+  useEffect(() => {
+    reload();
+    return () => { requestId.current += 1; };
+  }, [reload]);
 
   return (
     <AdminShell>
       <h1 className="font-display text-4xl">Support tickets</h1>
+      <SearchInput
+        className="mt-4"
+        placeholder="Search subject, description, booking, or customer email"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
+      />
       {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
       <div className="mt-6 grid gap-3">
-        {tickets.length === 0 && !error ? <p className="text-sm text-ink/55">No support tickets.</p> : null}
+        {!loading && tickets.length === 0 && !error ? <p className="text-sm text-ink/55">{debouncedSearch ? "No tickets match your search." : "No support tickets."}</p> : null}
         {tickets.map((ticket) => (
           <SupportTicketCard
             key={ticket._id}
             ticket={ticket}
             onSaved={() => {
               push({ title: "Support ticket updated" });
+              setLoading(true);
               reload();
             }}
             onError={(message) => push({ title: "Could not update ticket", description: message, tone: "err" })}
@@ -184,9 +242,9 @@ export function AdminSupportScreen() {
       </div>
       {totalPages > 1 ? (
         <div className="mt-4 flex items-center justify-end gap-3 text-sm">
-          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</Button>
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
           <span>Page {page} of {totalPages}</span>
-          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)}>Next</Button>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
         </div>
       ) : null}
     </AdminShell>
@@ -264,21 +322,41 @@ export function AdminAuditScreen() {
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const requestId = useRef(0);
 
   useEffect(() => {
-    listAuditEvents(page).then((result) => {
+    const request = ++requestId.current;
+    listAuditEvents(page, debouncedSearch).then((result) => {
+      if (request !== requestId.current) return;
       setEvents(result.data);
       setTotalPages(result.pagination.pages);
       setError("");
     }).catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : "Could not load audit log");
+      if (request === requestId.current) setError(err instanceof Error ? err.message : "Could not load audit log");
+    }).finally(() => {
+      if (request === requestId.current) setLoading(false);
     });
-  }, [page]);
+    return () => { requestId.current += 1; };
+  }, [debouncedSearch, page]);
 
   return (
     <AdminShell>
       <h1 className="font-display text-4xl">Audit log</h1>
       <p className="mt-2 text-sm text-ink/55">Recent privileged platform changes and security-sensitive actions.</p>
+      <SearchInput
+        className="mt-4"
+        placeholder="Search actor, action, target, or reason"
+        value={search}
+        loading={loading || search.trim() !== debouncedSearch}
+        onChange={(value) => {
+          setPage(1);
+          setLoading(true);
+          setSearch(value);
+        }}
+      />
       {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
       <div className="mt-6 overflow-x-auto rounded-3xl border border-ink/8 bg-white/70">
         <table className="w-full min-w-[800px] text-left text-sm">
@@ -295,15 +373,15 @@ export function AdminAuditScreen() {
                 <td className="px-4 py-3">{event.reason ?? "—"}</td>
               </tr>
             ))}
-            {events.length === 0 && !error ? <tr><td className="px-4 py-6 text-ink/50" colSpan={5}>No audit events.</td></tr> : null}
+            {!loading && events.length === 0 && !error ? <tr><td className="px-4 py-6 text-ink/50" colSpan={5}>{debouncedSearch ? "No audit events match your search." : "No audit events."}</td></tr> : null}
           </tbody>
         </table>
       </div>
       {totalPages > 1 ? (
         <div className="mt-4 flex items-center justify-end gap-3 text-sm">
-          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</Button>
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => { setLoading(true); setPage((value) => value - 1); }}>Previous</Button>
           <span>Page {page} of {totalPages}</span>
-          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)}>Next</Button>
+          <Button size="sm" variant="outline" disabled={page >= totalPages} onClick={() => { setLoading(true); setPage((value) => value + 1); }}>Next</Button>
         </div>
       ) : null}
     </AdminShell>
