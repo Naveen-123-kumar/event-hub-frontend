@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Menu, Ticket, X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { dashboardPathForRole, isAdminRole } from "@/lib/roles";
+import { dashboardLabelForRole, dashboardPathForRole, isAdminRole } from "@/lib/roles";
 import { useAuthStore } from "@/stores/auth-store";
 
 const links = [
@@ -46,7 +46,7 @@ export function SiteHeader() {
               {isAdminRole(user.role) ? (
                 <Link href={dashboardPathForRole(user.role)}>
                   <Button size="sm" variant="outline">
-                    {user.role === "organization_admin" ? "Organization Admin" : "Admin"}
+                    {dashboardLabelForRole(user.role)}
                   </Button>
                 </Link>
               ) : null}
@@ -102,7 +102,7 @@ export function SiteHeader() {
                 </Link>
                 {isAdminRole(user.role) ? (
                   <Link href={dashboardPathForRole(user.role)} onClick={() => setOpen(false)}>
-                    {user.role === "organization_admin" ? "Organization Admin" : "Admin"}
+                    {dashboardLabelForRole(user.role)}
                   </Link>
                 ) : null}
                 <button

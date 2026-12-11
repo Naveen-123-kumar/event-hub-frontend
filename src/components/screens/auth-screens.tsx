@@ -30,6 +30,13 @@ import { useAuthStore } from "@/stores/auth-store";
 import { useToastStore } from "@/stores/toast-store";
 import { apiClient } from "@/lib/http/axios-client";
 
+async function authenticatedSessionUser() {
+  await useAuthStore.getState().hydrate();
+  const user = useAuthStore.getState().user;
+  if (!user) throw new Error("Could not verify the authenticated session");
+  return user;
+}
+
 function FormError({ message }: { message?: string }) {
   if (!message) return null;
   return (
@@ -80,7 +87,8 @@ function LoginEmailOtpScreen({
     return () => window.clearTimeout(timer);
   }, [resendSeconds]);
 
-  const finishSession = (user: { email: string; role: import("@/lib/types").UserRole }) => {
+  const finishSession = async () => {
+    const user = await authenticatedSessionUser();
     push({ title: "Welcome back", description: user.email });
     router.replace(dashboardPathForRole(user.role));
   };
@@ -124,7 +132,7 @@ function LoginEmailOtpScreen({
             );
             const user = setSession(tokens.accessToken, tokens.refreshToken, challenge.email);
             if (!user) throw new Error("Could not read session");
-            finishSession(user);
+            await finishSession();
           } catch (error) {
             helpers.setStatus(error instanceof Error ? error.message : "Invalid OTP");
           } finally {
@@ -179,7 +187,8 @@ export function LoginScreen() {
   const clearPendingEmailOtp = useAuthStore((s) => s.clearPendingEmailOtp);
   const push = useToastStore((s) => s.push);
 
-  const finishSession = (user: { email: string; role: import("@/lib/types").UserRole }) => {
+  const finishSession = async () => {
+    const user = await authenticatedSessionUser();
     push({ title: "Welcome back", description: user.email });
     router.replace(dashboardPathForRole(user.role));
   };
@@ -203,7 +212,7 @@ export function LoginScreen() {
               push({ title: "OTP sent to email", description: values.email });
               return;
             }
-            finishSession(result.user);
+            await finishSession();
           } catch (error) {
             helpers.setStatus(error instanceof Error ? error.message : "Try again");
           } finally {
@@ -428,13 +437,14 @@ export function OAuthSuccessScreen() {
 
     apiClient
       .post("/auth/oauth/exchange", { code })
-      .then(({ data }) => {
+      .then(async ({ data }) => {
         const accessToken = data?.data?.accessToken;
         const refreshToken = data?.data?.refreshToken;
         if (!accessToken || !refreshToken) throw new Error("No session returned");
         const user = setSession(accessToken, refreshToken);
         if (!user) throw new Error("Could not read session");
-        router.replace(dashboardPathForRole(user.role));
+        const sessionUser = await authenticatedSessionUser();
+        router.replace(dashboardPathForRole(sessionUser.role));
       })
       .catch((error) => {
         push({

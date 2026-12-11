@@ -88,13 +88,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     };
   },
   hydrate: async () => {
-    const access = tokenStore.getAccess();
-    if (access) {
-      const user = userFromToken(access);
-      set({ user, hydrated: true });
-      if (user) return;
-    }
-
     try {
       const { data } = await apiClient.get("/auth/session");
       const session = data?.data as AuthUser | undefined;

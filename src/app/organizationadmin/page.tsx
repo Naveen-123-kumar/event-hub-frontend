@@ -2,7 +2,6 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { AdminDashboardScreen } from "@/components/screens/admin-screens";
 import { Skeleton } from "@/components/ui/skeleton";
 import { dashboardPathForRole } from "@/lib/roles";
 import { useAuthStore } from "@/stores/auth-store";
@@ -17,14 +16,8 @@ export default function Page() {
       router.replace("/login");
       return;
     }
-    if (user.role !== "organization_admin") {
-      router.replace(dashboardPathForRole(user.role));
-    }
+    router.replace(dashboardPathForRole(user.role));
   }, [hydrated, router, user]);
 
-  if (!hydrated || user?.role !== "organization_admin") {
-    return <Skeleton className="mx-auto mt-10 h-40 max-w-5xl" />;
-  }
-
-  return <AdminDashboardScreen />;
+  return <Skeleton className="mx-auto mt-10 h-40 max-w-5xl" />;
 }

@@ -8,6 +8,12 @@ function idOf(value: unknown): string {
   return String(value ?? "");
 }
 
+function isoDateOrEmpty(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "";
+  const date = value instanceof Date ? value : new Date(String(value));
+  return Number.isFinite(date.getTime()) ? date.toISOString() : "";
+}
+
 export function normalizeEvent(raw: Record<string, unknown>): EventRecord {
   return {
     _id: idOf(raw._id ?? raw.id),
@@ -15,8 +21,8 @@ export function normalizeEvent(raw: Record<string, unknown>): EventRecord {
     description: raw.description ? String(raw.description) : undefined,
     venue: String(raw.venue ?? ""),
     city: String(raw.city ?? ""),
-    startDate: new Date(String(raw.startDate)).toISOString(),
-    endDate: new Date(String(raw.endDate)).toISOString(),
+    startDate: isoDateOrEmpty(raw.startDate),
+    endDate: isoDateOrEmpty(raw.endDate),
     capacity: Number(raw.capacity ?? 0),
     registeredCount: Number(raw.registeredCount ?? 0),
     status: (raw.status as EventRecord["status"]) ?? "DRAFT",

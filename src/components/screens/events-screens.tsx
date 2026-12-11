@@ -4,13 +4,14 @@ import Image from "next/image";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { EventCard } from "@/components/events/event-card";
+import { EventDateTime } from "@/components/events/event-date-time";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/input";
 import { EmptyState, Skeleton } from "@/components/ui/skeleton";
 import { getEvent, getEventTickets, listEvents } from "@/lib/api/services";
 import { mockCities } from "@/lib/mocks/data";
-import { formatCurrency, formatRange } from "@/lib/format";
+import { formatCurrency } from "@/lib/format";
 import { assertTicketAvailability } from "@/lib/booking-math";
 import type { CartItem, EventRecord, TicketRecord } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
@@ -149,7 +150,10 @@ export function EventDetailScreen({ initialEvent }: { initialEvent?: EventRecord
           <div className="mt-6">
             <Badge>{event.city}</Badge>
             <h1 className="mt-3 font-display text-4xl sm:text-5xl">{event.title}</h1>
-            <p className="mt-2 text-ink/65">{formatRange(event.startDate, event.endDate)}</p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <EventDateTime label="Event Starts" value={event.startDate} />
+              <EventDateTime label="Event Ends" value={event.endDate} />
+            </div>
             <p className="mt-4 max-w-2xl text-ink/80">{event.description}</p>
             <p className="mt-4 text-sm text-ink/55">
               {event.venue} · {event.registeredCount}/{event.capacity} registered

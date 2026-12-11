@@ -17,6 +17,7 @@ import {
   deleteUserRequest,
   dismissNotification,
   listEvents,
+  listAssignedEvents,
   listOrganizations,
   listNotifications,
   listAdminPayments,
@@ -30,12 +31,15 @@ import {
   requestPaymentRefund,
   setEventStatus,
   unpublishEvent,
+  updateEvent,
   updateUserDetails,
   uploadEventImage,
 } from "@/lib/api/services";
 import { DismissButton } from "@/components/ui/dismiss-button";
+import { EventDateTime } from "@/components/events/event-date-time";
 import { formatCurrency, formatDateTime } from "@/lib/format";
-import { eventCreateSchema } from "@/lib/validation/schemas";
+import { dateTimeLocalToIso, dateTimeToLocalInput } from "@/lib/date-time";
+import { eventCreateSchema, eventUpdateSchema } from "@/lib/validation/schemas";
 import { roleLabel } from "@/lib/roles";
 import type { BookingRecord, EventRecord, NotificationRecord, OrganizationRecord, PaymentRecord, UserRecord, UserRole } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
@@ -55,6 +59,8 @@ const editableUserRoles: UserRole[] = [
 
 export function AdminDashboardScreen() {
   const role = useAuthStore((s) => s.user?.role);
+  const [dashboardEvents, setDashboardEvents] = useState<EventRecord[] | null>(null);
+  const [eventsError, setEventsError] = useState("");
   const [report, setReport] = useState<{
     organizations?: number;
     users?: number;
@@ -79,6 +85,28 @@ export function AdminDashboardScreen() {
     });
   }, [role]);
 
+  useEffect(() => {
+    if (role !== "super_admin" && role !== "organization_admin") {
+      return;
+    }
+    let active = true;
+    listEvents({ page: 1, liveOnly: true })
+      .then((result) => {
+        if (active) {
+          setDashboardEvents(result.data);
+          setEventsError("");
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setEventsError(err instanceof Error ? err.message : "Could not load dashboard events");
+        setDashboardEvents([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [role]);
+
   return (
     <AdminShell>
       <h1 className="font-display text-4xl">{role === "super_admin" ? "Platform dashboard" : "Dashboard"}</h1>
@@ -101,6 +129,32 @@ export function AdminDashboardScreen() {
           <Stat label="Open holds" value={String(report.openHolds)} />
         </div>
       ) : null}
+      {role === "super_admin" || role === "organization_admin" ? (
+        <section className="mt-8">
+          <h2 className="font-display text-2xl">Events</h2>
+          {eventsError ? <p role="alert" className="mt-3 text-sm text-red-600">{eventsError}</p> : null}
+          {dashboardEvents === null ? (
+            <Skeleton className="mt-4 h-32" />
+          ) : dashboardEvents.length ? (
+            <div className="mt-4 grid gap-3">
+              {dashboardEvents.slice(0, 5).map((event) => (
+                <Card key={event._id} className="flex flex-wrap items-center justify-between gap-4 p-4">
+                  <div>
+                    <p className="font-medium">{event.title}</p>
+                    <p className="text-sm text-ink/55">{event.city}</p>
+                  </div>
+                  <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-2 sm:gap-x-6">
+                    <EventDateTime label="Event Starts" value={event.startDate} />
+                    <EventDateTime label="Event Ends" value={event.endDate} />
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-3 text-sm text-ink/55">No events available.</p>
+          )}
+        </section>
+      ) : null}
     </AdminShell>
   );
 }
@@ -117,16 +171,36 @@ function Stat({ label, value }: { label: string; value: string }) {
 export function AdminEventsScreen() {
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [registrations, setRegistrations] = useState<BookingRecord[]>([]);
+  const [dialog, setDialog] = useState<
+    | { type: "view"; event: EventRecord }
+    | { type: "edit"; event: EventRecord }
+    | null
+  >(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const push = useToastStore((s) => s.push);
   const role = useAuthStore((s) => s.user?.role);
-  const canManageEvents = role === "super_admin" || role === "organization_admin" || role === "event_manager";
-  async function changeEvent(title: string, action: () => Promise<unknown>) {
+  const canEditEvents = role === "super_admin" || role === "organization_admin";
+  const canManageStatus = canEditEvents || role === "event_manager";
+  const canViewRegistrations = canManageStatus;
+
+  async function changeEvent(
+    event: EventRecord,
+    title: string,
+    status: EventRecord["status"],
+    action: () => Promise<unknown>,
+  ) {
     try {
       await action();
-      push({ title });
-      reload();
+      setEvents((current) =>
+        current.map((item) => item._id === event._id ? { ...item, status } : item),
+      );
+      setDialog((current) =>
+        current?.event._id === event._id
+          ? { ...current, event: { ...current.event, status } }
+          : current,
+      );
+      push({ title, tone: "ok" });
     } catch (error) {
       push({
         title: "Could not update event",
@@ -136,23 +210,56 @@ export function AdminEventsScreen() {
     }
   }
 
-  function reload() {
-    listEvents({ page, liveOnly: true })
-      .then((res) => {
-        setEvents(res.data);
-        setTotalPages(Math.max(1, res.pagination.pages));
-      })
-      .catch((error: unknown) =>
-        push({
-          title: "Could not load events",
-          description: error instanceof Error ? error.message : "Try again",
-          tone: "err",
-        }),
+  function chooseAction(event: EventRecord, action: string) {
+    if (action === "view") {
+      setDialog({ type: "view", event });
+      return;
+    }
+    if (action === "edit" && canEditEvents && event.status !== "CANCELLED") {
+      setDialog({ type: "edit", event });
+      return;
+    }
+    if (action === "registrations" && canViewRegistrations) {
+      listEventRegistrations(event._id)
+        .then((data) => {
+          setRegistrations(data.registrations ?? []);
+          push({
+            title: "Registrations",
+            description: `${data.registrations?.length ?? 0} for ${event.title}`,
+          });
+        })
+        .catch((error: unknown) =>
+          push({
+            title: "Could not load registrations",
+            description: error instanceof Error ? error.message : "Try again",
+            tone: "err",
+          }),
+        );
+      return;
+    }
+    if (!canManageStatus) return;
+
+    if (action === "publish" && event.status === "DRAFT") {
+      if (!window.confirm(`Publish "${event.title}"? It will become visible and available for booking.`)) return;
+      void changeEvent(event, "Event published", "PUBLISHED", () => publishEvent(event._id));
+    } else if (action === "unpublish" && event.status === "PUBLISHED") {
+      if (!window.confirm(`Unpublish "${event.title}"? New bookings will stop.`)) return;
+      void changeEvent(event, "Event unpublished", "DRAFT", () => unpublishEvent(event._id));
+    } else if (
+      action === "cancel" &&
+      (event.status === "DRAFT" || event.status === "PUBLISHED")
+    ) {
+      if (!window.confirm(`Cancel "${event.title}"? New bookings will stop. Existing bookings and payments will not be automatically refunded.`)) return;
+      void changeEvent(event, "Event cancelled", "CANCELLED", () =>
+        setEventStatus(event._id, "CANCELLED"),
       );
+    }
   }
 
   useEffect(() => {
-    listEvents({ page, liveOnly: true })
+    (role === "event_manager"
+      ? listAssignedEvents(page)
+      : listEvents({ page, liveOnly: true }))
       .then((res) => {
         setEvents(res.data);
         setTotalPages(Math.max(1, res.pagination.pages));
@@ -164,30 +271,32 @@ export function AdminEventsScreen() {
           tone: "err",
         }),
       );
-  }, [page, push]);
+  }, [page, push, role]);
 
   return (
     <AdminShell>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-4xl">Events</h1>
-        <Link href="/admin/events/new">
+        <h1 className="font-display text-4xl">{role === "event_manager" ? "My Assigned Events" : "Events"}</h1>
+        <Link href={role === "event_manager" ? "/event-manager/events/new" : "/admin/events/new"}>
           <Button variant="accent">New event</Button>
         </Link>
       </div>
       <div className="mt-6 overflow-x-auto rounded-3xl border border-ink/8 bg-white/70">
-        <table className="w-full min-w-[640px] text-left text-sm">
+        <table className="w-full min-w-[900px] text-left text-sm">
           <thead className="text-xs uppercase tracking-wider text-ink/45">
             <tr>
               <th className="px-4 py-3">Title</th>
               <th className="px-4 py-3">City</th>
+              <th className="px-4 py-3">Event Starts</th>
+              <th className="px-4 py-3">Event Ends</th>
               <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3"></th>
+              <th className="px-4 py-3 text-left">Actions</th>
             </tr>
           </thead>
           <tbody>
             {events.length === 0 ? (
               <tr>
-                <td className="px-4 py-6 text-ink/50" colSpan={4}>
+                <td className="px-4 py-6 text-ink/50" colSpan={6}>
                   No events for this account yet. Create one, and choose an organization if you are a Super Admin.
                 </td>
               </tr>
@@ -196,58 +305,33 @@ export function AdminEventsScreen() {
               <tr key={event._id} className="border-t border-ink/8">
                 <td className="px-4 py-3">{event.title}</td>
                 <td className="px-4 py-3">{event.city}</td>
+                <td className="px-4 py-3"><EventDateTime label="Event Starts" value={event.startDate} /></td>
+                <td className="px-4 py-3"><EventDateTime label="Event Ends" value={event.endDate} /></td>
                 <td className="px-4 py-3">
                   <Badge tone={event.status === "PUBLISHED" ? "ok" : "warn"}>{event.status}</Badge>
                 </td>
-                <td className="px-4 py-3 text-right">
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={async () => {
-                        try {
-                          const data = await listEventRegistrations(event._id);
-                          setRegistrations(data.registrations ?? []);
-                          push({ title: "Registrations", description: `${data.registrations?.length ?? 0} for ${event.title}` });
-                        } catch (error) {
-                          push({
-                            title: "Could not load registrations",
-                            description: error instanceof Error ? error.message : "Try again",
-                            tone: "err",
-                          });
-                        }
-                      }}
-                    >
-                      Registrations
-                    </Button>
-                    {canManageEvents && event.status === "DRAFT" ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => changeEvent("Published", () => publishEvent(event._id))}
-                      >
-                        Publish
-                      </Button>
+                <td className="px-4 py-3">
+                  <Select
+                    className="w-36"
+                    aria-label={`Actions for ${event.title}`}
+                    value=""
+                    onChange={(selection) => {
+                      const action = selection.currentTarget.value;
+                      chooseAction(event, action);
+                    }}
+                  >
+                    <option value="">Actions</option>
+                    <option value="view">View Event</option>
+                    {canEditEvents && event.status !== "CANCELLED" ? (
+                      <option value="edit">Edit Event</option>
                     ) : null}
-                    {canManageEvents && event.status === "PUBLISHED" ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => changeEvent("Unpublished", () => unpublishEvent(event._id))}
-                      >
-                        Unpublish
-                      </Button>
+                    {canViewRegistrations ? <option value="registrations">Registrations</option> : null}
+                    {canManageStatus && event.status === "DRAFT" ? <option value="publish">Publish</option> : null}
+                    {canManageStatus && event.status === "PUBLISHED" ? <option value="unpublish">Unpublish</option> : null}
+                    {canManageStatus && (event.status === "DRAFT" || event.status === "PUBLISHED") ? (
+                      <option value="cancel">Cancel Event</option>
                     ) : null}
-                    {canManageEvents && event.status === "PUBLISHED" ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => changeEvent("Event cancelled", () => setEventStatus(event._id, "CANCELLED"))}
-                      >
-                        Cancel
-                      </Button>
-                    ) : null}
-                  </div>
+                  </Select>
                 </td>
               </tr>
             ))}
@@ -272,7 +356,181 @@ export function AdminEventsScreen() {
           ))}
         </div>
       ) : null}
+      {dialog?.type === "view" ? (
+        <EventDetailsDialog event={dialog.event} onClose={() => setDialog(null)} />
+      ) : null}
+      {dialog?.type === "edit" ? (
+        <EventEditDialog
+          key={dialog.event._id}
+          event={dialog.event}
+          onCancel={() => setDialog(null)}
+          onSaved={(updatedEvent) => {
+            setEvents((current) =>
+              current.map((item) => item._id === updatedEvent._id ? updatedEvent : item),
+            );
+            setDialog(null);
+            push({ title: "Event updated", tone: "ok" });
+          }}
+        />
+      ) : null}
     </AdminShell>
+  );
+}
+
+function EventDetailsDialog({
+  event,
+  onClose,
+}: {
+  event: EventRecord;
+  onClose: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 p-4" role="presentation">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="event-details-title"
+        className="w-full max-w-2xl"
+      >
+        <Card className="max-h-[90vh] overflow-y-auto p-5 sm:p-7">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-xs uppercase tracking-[0.16em] text-ink/45">Event details</p>
+              <h2 id="event-details-title" className="mt-1 font-display text-3xl">{event.title}</h2>
+            </div>
+            <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
+          </div>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <EventDateTime label="Event Starts" value={event.startDate} />
+            <EventDateTime label="Event Ends" value={event.endDate} />
+            <DetailValue label="Event ID" value={event._id} />
+            <DetailValue label="Venue" value={event.venue} />
+            <DetailValue label="City" value={event.city} />
+            <DetailValue label="Category" value={event.category ?? "—"} />
+            <DetailValue label="Capacity" value={String(event.capacity)} />
+            <DetailValue label="Registrations" value={String(event.registeredCount)} />
+            <DetailValue label="Status" value={event.status} />
+            {event.organizationId ? <DetailValue label="Organization ID" value={event.organizationId} /> : null}
+          </div>
+          <div className="mt-5">
+            <DetailValue label="Description" value={event.description || "—"} />
+          </div>
+          {event.imageUrl ? (
+            <p className="mt-4 break-all text-sm">
+              <span className="font-medium">Image URL: </span>{event.imageUrl}
+            </p>
+          ) : null}
+        </Card>
+      </section>
+    </div>
+  );
+}
+
+function DetailValue({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <span className="block text-xs font-medium uppercase tracking-wider text-ink/45">{label}</span>
+      <span className="mt-1 block text-sm text-ink/80">{value}</span>
+    </div>
+  );
+}
+
+function EventEditDialog({
+  event,
+  onCancel,
+  onSaved,
+}: {
+  event: EventRecord;
+  onCancel: () => void;
+  onSaved: (event: EventRecord) => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ink/55 p-4" role="presentation">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="event-edit-title"
+        className="w-full max-w-2xl"
+      >
+        <Card className="max-h-[90vh] overflow-y-auto p-5 sm:p-7">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-xs uppercase tracking-[0.16em] text-ink/45">Edit event</p>
+              <h2 id="event-edit-title" className="mt-1 font-display text-3xl">{event.title}</h2>
+            </div>
+            <Button variant="outline" size="sm" onClick={onCancel}>Close</Button>
+          </div>
+          <Formik
+            initialValues={{
+              title: event.title,
+              venue: event.venue,
+              city: event.city,
+              capacity: event.capacity,
+              description: event.description ?? "",
+              startAt: dateTimeToLocalInput(event.startDate),
+              endAt: dateTimeToLocalInput(event.endDate),
+              imageUrl: event.imageUrl ?? "",
+            }}
+            validationSchema={eventUpdateSchema}
+            onSubmit={async (values, helpers) => {
+              try {
+                const updated = await updateEvent(event._id, {
+                  title: values.title.trim(),
+                  venue: values.venue.trim(),
+                  city: values.city.trim(),
+                  capacity: Number(values.capacity),
+                  description: values.description.trim(),
+                  startDate: dateTimeLocalToIso(values.startAt),
+                  endDate: dateTimeLocalToIso(values.endAt),
+                  ...(values.imageUrl.trim() ? { imageUrl: values.imageUrl.trim() } : {}),
+                });
+                onSaved({ ...event, ...updated });
+              } catch (error) {
+                helpers.setStatus(error instanceof Error ? error.message : "Could not update event");
+              } finally {
+                helpers.setSubmitting(false);
+              }
+            }}
+          >
+            {({ values, errors, touched, handleChange, handleBlur, isSubmitting, status }) => (
+              <Form className="mt-5 grid gap-4 sm:grid-cols-2" noValidate>
+                <Field label="Title" error={touched.title ? errors.title : undefined}>
+                  <Input name="title" value={values.title} onChange={handleChange} onBlur={handleBlur} />
+                </Field>
+                <Field label="Venue" error={touched.venue ? errors.venue : undefined}>
+                  <Input name="venue" value={values.venue} onChange={handleChange} onBlur={handleBlur} />
+                </Field>
+                <Field label="City" error={touched.city ? errors.city : undefined}>
+                  <Input name="city" value={values.city} onChange={handleChange} onBlur={handleBlur} />
+                </Field>
+                <Field label="Capacity" error={touched.capacity ? errors.capacity : undefined}>
+                  <Input name="capacity" type="number" value={values.capacity} onChange={handleChange} onBlur={handleBlur} />
+                </Field>
+                <Field label="Event Starts" error={touched.startAt ? errors.startAt : undefined}>
+                  <Input name="startAt" type="datetime-local" step="60" value={values.startAt} onChange={handleChange} onBlur={handleBlur} />
+                </Field>
+                <Field label="Event Ends" error={touched.endAt ? errors.endAt : undefined}>
+                  <Input name="endAt" type="datetime-local" step="60" value={values.endAt} onChange={handleChange} onBlur={handleBlur} />
+                </Field>
+                <Field label="Image URL" error={touched.imageUrl ? errors.imageUrl : undefined}>
+                  <Input name="imageUrl" type="url" value={values.imageUrl} onChange={handleChange} onBlur={handleBlur} />
+                </Field>
+                <Field label="Description" error={touched.description ? errors.description : undefined}>
+                  <Textarea name="description" value={values.description} onChange={handleChange} onBlur={handleBlur} />
+                </Field>
+                {status ? <p role="alert" className="text-sm text-red-600 sm:col-span-2">{status}</p> : null}
+                <div className="flex justify-end gap-2 sm:col-span-2">
+                  <Button variant="outline" onClick={onCancel}>Cancel</Button>
+                  <Button type="submit" disabled={isSubmitting}>
+                    {isSubmitting ? "Saving…" : "Save changes"}
+                  </Button>
+                </div>
+              </Form>
+            )}
+          </Formik>
+        </Card>
+      </section>
+    </div>
   );
 }
 
@@ -320,8 +578,8 @@ export function AdminEventCreateScreen() {
               city: values.city,
               capacity: Number(values.capacity),
               description: values.description,
-              startDate: new Date(values.startAt).toISOString(),
-              endDate: new Date(values.endAt).toISOString(),
+              startDate: dateTimeLocalToIso(values.startAt),
+              endDate: dateTimeLocalToIso(values.endAt),
               imageUrl: values.imageUrl || undefined,
               ...(values.organizationId ? { organizationId: values.organizationId } : {}),
             });
@@ -329,8 +587,8 @@ export function AdminEventCreateScreen() {
               name: values.ticketName,
               price: Number(values.price),
               quantity: Number(values.ticketQuantity),
-              saleStartDate: new Date(values.saleStart).toISOString(),
-              saleEndDate: new Date(values.saleEnd).toISOString(),
+              saleStartDate: dateTimeLocalToIso(values.saleStart),
+              saleEndDate: dateTimeLocalToIso(values.saleEnd),
             });
             helpers.resetForm();
             push({ title: "Draft saved", description: "Add tickets, then publish." });
@@ -381,10 +639,10 @@ export function AdminEventCreateScreen() {
               />
             </Field>
             <Field label="Starts" error={touched.startAt ? errors.startAt : undefined}>
-              <Input name="startAt" type="datetime-local" value={values.startAt} onChange={handleChange} onBlur={handleBlur} />
+              <Input name="startAt" type="datetime-local" step="60" value={values.startAt} onChange={handleChange} onBlur={handleBlur} />
             </Field>
             <Field label="Ends" error={touched.endAt ? errors.endAt : undefined}>
-              <Input name="endAt" type="datetime-local" value={values.endAt} onChange={handleChange} onBlur={handleBlur} />
+              <Input name="endAt" type="datetime-local" step="60" value={values.endAt} onChange={handleChange} onBlur={handleBlur} />
             </Field>
             <Field label="Ticket name" error={touched.ticketName ? errors.ticketName : undefined}>
               <Input name="ticketName" value={values.ticketName} onChange={handleChange} onBlur={handleBlur} />
@@ -396,10 +654,10 @@ export function AdminEventCreateScreen() {
               <Input name="ticketQuantity" type="number" value={values.ticketQuantity} onChange={handleChange} onBlur={handleBlur} />
             </Field>
             <Field label="Booking opens" error={touched.saleStart ? errors.saleStart : undefined}>
-              <Input name="saleStart" type="datetime-local" value={values.saleStart} onChange={handleChange} onBlur={handleBlur} />
+              <Input name="saleStart" type="datetime-local" step="60" value={values.saleStart} onChange={handleChange} onBlur={handleBlur} />
             </Field>
             <Field label="Booking closes" error={touched.saleEnd ? errors.saleEnd : undefined}>
-              <Input name="saleEnd" type="datetime-local" value={values.saleEnd} onChange={handleChange} onBlur={handleBlur} />
+              <Input name="saleEnd" type="datetime-local" step="60" value={values.saleEnd} onChange={handleChange} onBlur={handleBlur} />
             </Field>
             <Field label="Event image" hint="Uploaded to S3 when storage is configured.">
               <Input

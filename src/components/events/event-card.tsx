@@ -5,8 +5,8 @@ import Link from "next/link";
 import { memo } from "react";
 import { MapPin } from "lucide-react";
 import { Badge, Card } from "@/components/ui/card";
+import { EventDateTime } from "@/components/events/event-date-time";
 import { EVENT_IMAGE_FALLBACK } from "@/lib/config";
-import { formatDate } from "@/lib/format";
 import type { EventRecord } from "@/lib/types";
 
 function EventCardInner({ event }: { event: EventRecord }) {
@@ -26,10 +26,11 @@ function EventCardInner({ event }: { event: EventRecord }) {
           </div>
         </div>
         <div className="grid gap-2 p-5">
-          <p className="text-xs uppercase tracking-[0.16em] text-rust">
-            {formatDate(event.startDate)}
-          </p>
           <h3 className="font-display text-2xl leading-tight">{event.title}</h3>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <EventDateTime label="Event Starts" value={event.startDate} />
+            <EventDateTime label="Event Ends" value={event.endDate} />
+          </div>
           <p className="flex items-center gap-1.5 text-sm text-ink/60">
             <MapPin className="h-3.5 w-3.5" />
             {event.venue}, {event.city}

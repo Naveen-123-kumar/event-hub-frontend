@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bell,
   CalendarDays,
+  ClipboardList,
   CreditCard,
   FileText,
   Flag,
@@ -15,6 +16,7 @@ import {
   ShieldCheck,
   Ticket,
   Users,
+  UserRound,
 } from "lucide-react";
 import { Building2, UserRoundCog } from "lucide-react";
 import { Suspense } from "react";
@@ -31,8 +33,9 @@ const nav: {
 }[] = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
   { href: "/admin/organizations", label: "Organizations", icon: Building2, roles: ["super_admin", "organization_admin"] },
-  { href: "/admin/organizationadmin", label: "Organization Admin", icon: UserRoundCog, roles: ["super_admin", "organization_admin"] },
+  { href: "/admin/organizationadmin", label: "Organization Admin", icon: UserRoundCog, roles: ["super_admin"] },
   { href: "/admin/events", label: "Events", icon: CalendarDays, roles: ["super_admin", "organization_admin", "event_manager"] },
+  { href: "/organization/event-managers", label: "Event Managers", icon: Users, roles: ["organization_admin"] },
   { href: "/admin/bookings", label: "Bookings", icon: Ticket, roles: ["super_admin", "organization_admin", "event_manager", "support_agent"] },
   { href: "/admin/customers", label: "Customers", icon: Users, roles: ["super_admin", "organization_admin", "support_agent"] },
   { href: "/admin/payments", label: "Payments", icon: CreditCard, roles: ["super_admin", "organization_admin", "support_agent"] },
@@ -45,6 +48,19 @@ const nav: {
   { href: "/admin/settings", label: "Platform settings", icon: Settings, roles: ["super_admin"] },
 ];
 
+const eventManagerNav: {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+}[] = [
+  { href: "/event-manager/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/event-manager/events", label: "My Assigned Events", icon: CalendarDays },
+  { href: "/event-manager/registrations", label: "Event Registrations", icon: ClipboardList },
+  { href: "/event-manager/tickets", label: "Ticket Management", icon: Ticket },
+  { href: "/event-manager/notifications", label: "Notifications", icon: Bell },
+  { href: "/event-manager/profile", label: "Profile", icon: UserRound },
+];
+
 export function AdminShell({ children }: { children: import("react").ReactNode }) {
   const role = useAuthStore((s) => s.user?.role);
   return (
@@ -52,7 +68,13 @@ export function AdminShell({ children }: { children: import("react").ReactNode }
       <div className="mx-auto flex max-w-[1400px] flex-col gap-6 px-4 py-6 sm:px-6 lg:flex-row lg:px-8">
         <aside className="lg:w-60">
           <p className="mb-3 px-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink/45">
-            {role === "super_admin" ? "Platform administration" : "Organization administration"}
+            {role === "super_admin"
+              ? "Platform administration"
+              : role === "event_manager"
+                ? "Event Manager workspace"
+                : role === "support_agent"
+                  ? "Support workspace"
+                  : "Organization administration"}
           </p>
           <Suspense fallback={<div className="h-10" />}>
             <AdminNav />
@@ -67,11 +89,13 @@ export function AdminShell({ children }: { children: import("react").ReactNode }
 function AdminNav() {
   const pathname = usePathname();
   const role = useAuthStore((s) => s.user?.role);
-  const visible = nav
-    .filter((item) => item.href === "/admin" || !item.roles || (role && item.roles.includes(role)))
-    .map((item) =>
-      item.href === "/admin" ? { ...item, href: dashboardPathForRole(role) } : item,
-    );
+  const visible = role === "event_manager"
+    ? eventManagerNav
+    : nav
+        .filter((item) => item.href === "/admin" || !item.roles || (role && item.roles.includes(role)))
+        .map((item) =>
+          item.href === "/admin" ? { ...item, href: dashboardPathForRole(role) } : item,
+        );
   return (
     <nav className="flex gap-2 overflow-x-auto pb-2 lg:grid lg:gap-1 lg:overflow-visible">
       {visible.map((item) => {

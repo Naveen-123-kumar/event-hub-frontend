@@ -430,6 +430,16 @@ export async function listEvents(opts?: {
   });
 }
 
+export async function listAssignedEvents(page = 1, limit = 50) {
+  try {
+    return await paginatedData<EventRecord>(
+      apiClient.get("/events", { params: { page, limit } }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
 export async function getEvent(id: string) {
   if (await isLiveApi()) {
     try {
@@ -455,6 +465,39 @@ export async function getEventTickets(eventId: string) {
     }
   }
   return local;
+}
+
+export async function listManagedEventTickets(eventId: string) {
+  try {
+    const { data } = await apiClient.get(`/tickets/events/${eventId}`, {
+      params: { page: 1, limit: 100 },
+    });
+    if (!Array.isArray(data?.data)) {
+      throw new Error("The API returned invalid ticket data");
+    }
+    return data.data as TicketRecord[];
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updateTicketRequest(
+  ticketId: string,
+  input: Partial<TicketRecord>,
+) {
+  try {
+    return await bffData<TicketRecord>(apiClient.patch(`/tickets/${ticketId}`, input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function deleteTicketRequest(ticketId: string) {
+  try {
+    return await apiClient.delete(`/tickets/${ticketId}`);
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
 }
 
 function requireStoredEvent(id: string) {
@@ -484,7 +527,11 @@ export async function createEvent(input: Partial<EventRecord>) {
 
 export async function updateEvent(id: string, input: Partial<EventRecord>) {
   if (await isLiveApi()) {
-    return bffData<EventRecord>(apiClient.patch(`/events/${id}`, input));
+    try {
+      return await bffData<EventRecord>(apiClient.patch(`/events/${id}`, input));
+    } catch (error) {
+      throw new Error(axiosMessage(error));
+    }
   }
   return { ...(await getEvent(id)), ...input };
 }
@@ -740,6 +787,122 @@ export async function listUsers(page = 1) {
     }
   }
   return paginate(mockUsers, page, 20);
+}
+
+export async function listEventManagers(page = 1) {
+  try {
+    const { data } = await apiClient.get("/users/event-managers", {
+      params: { page, limit: 20 },
+    });
+    const rows = ((data.data ?? []) as Array<UserRecord & { _id?: string }>).map((row) => ({
+      ...row,
+      id: row.id ?? String(row._id ?? ""),
+    }));
+    const pagination = data.pagination as {
+      page: number;
+      limit: number;
+      total: number;
+      totalPages?: number;
+      pages?: number;
+    } | undefined;
+    if (!pagination || typeof pagination.total !== "number") {
+      throw new Error("The API returned invalid Event Manager pagination data");
+    }
+    return {
+      data: rows,
+      pagination: {
+        page: pagination.page,
+        limit: pagination.limit,
+        total: pagination.total,
+        pages: Math.max(1, pagination.pages ?? pagination.totalPages ?? 1),
+      },
+    };
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function createEventManager(input: {
+  name: string;
+  email: string;
+  phone?: string;
+  password: string;
+}) {
+  try {
+    return await bffData<UserRecord>(apiClient.post("/users/event-managers", input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updateEventManager(
+  userId: string,
+  input: { name: string; email: string; phone?: string },
+) {
+  try {
+    return await bffData<UserRecord>(apiClient.patch(`/users/event-managers/${userId}`, input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updateEventManagerStatus(
+  userId: string,
+  accountStatus: "active" | "blocked",
+  reason?: string,
+) {
+  try {
+    return await bffData<UserRecord>(
+      apiClient.patch(`/users/event-managers/${userId}/status`, {
+        accountStatus,
+        ...(reason ? { reason } : {}),
+      }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function getEventManagerAssignments(userId: string) {
+  try {
+    return await bffData<{ eventIds: string[] }>(
+      apiClient.get(`/users/event-managers/${userId}/events`),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updateEventManagerAssignments(userId: string, eventIds: string[]) {
+  try {
+    return await bffData<{ eventIds: string[] }>(
+      apiClient.put(`/users/event-managers/${userId}/events`, { eventIds }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function listOrganizationEventsForAssignment(page = 1) {
+  try {
+    const { data } = await apiClient.get("/events", {
+      params: { page, limit: 50 },
+    });
+    if (!Array.isArray(data.data) || !data.pagination) {
+      throw new Error("The API returned invalid event pagination data");
+    }
+    return {
+      data: data.data as EventRecord[],
+      pagination: {
+        page: Number(data.pagination.page) || page,
+        limit: Number(data.pagination.limit) || 50,
+        total: Number(data.pagination.total) || 0,
+        pages: Math.max(1, Number(data.pagination.pages) || 1),
+      },
+    };
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
 }
 
 export async function listPayments() {

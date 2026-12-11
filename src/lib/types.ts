@@ -169,9 +169,12 @@ export interface OrganizationRecord {
 
 export interface UserRecord {
   id: string;
+  name?: string;
   email: string;
+  phone?: string;
   role: UserRole;
   organizationId?: string | { _id: string; name?: string } | null;
+  assignedEventIds?: string[];
   isEmailVerified: boolean;
   createdAt: string;
   accountStatus?: AccountStatus;

@@ -12,8 +12,35 @@ export function isAdminRole(role?: UserRole) {
 }
 
 export function dashboardPathForRole(role?: UserRole) {
-  if (role === "organization_admin") return "/organizationadmin";
-  return isAdminRole(role) ? "/admin" : "/events";
+  switch (role) {
+    case "super_admin":
+      return "/super-admin/dashboard";
+    case "organization_admin":
+      return "/organization/dashboard";
+    case "event_manager":
+      return "/event-manager/dashboard";
+    case "support_agent":
+      return "/support/dashboard";
+    case "customer":
+      return "/customer/dashboard";
+    default:
+      return "/login";
+  }
+}
+
+export function dashboardLabelForRole(role: UserRole) {
+  switch (role) {
+    case "super_admin":
+      return "Super Admin";
+    case "organization_admin":
+      return "Organization Admin";
+    case "event_manager":
+      return "Event Manager";
+    case "support_agent":
+      return "Support";
+    case "customer":
+      return "Customer";
+  }
 }
 
 export function roleLabel(role: UserRole) {

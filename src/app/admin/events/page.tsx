@@ -1,5 +1,6 @@
 import { AdminEventsScreen } from "@/components/screens/admin-screens";
+import { AdminWorkspaceGuard } from "@/components/layout/role-route-guard";
 
 export default function Page() {
-  return <AdminEventsScreen />;
+  return <AdminWorkspaceGuard><AdminEventsScreen /></AdminWorkspaceGuard>;
 }
