@@ -86,7 +86,7 @@ export function PasswordInput({
         type="button"
         aria-label={visible ? "Hide password" : "Show password"}
         onClick={() => setVisible((open) => !open)}
-        className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-ink/50 transition hover:bg-ink/5 hover:text-ink"
+        className="absolute inset-y-0 right-1.5 my-auto grid h-8 w-8 place-items-center rounded-full text-ink/50 transition hover:bg-ink/5 hover:text-ink"
       >
         {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
       </button>
@@ -101,13 +101,12 @@ export function Select({
   return (
     <div className={cn("relative w-full min-w-0", className)}>
       <select
-        className="h-11 w-full appearance-none rounded-xl border border-ink/12 bg-white/80 pl-3 pr-11 text-sm text-ink outline-none focus:border-rust/40 focus:ring-2 focus:ring-rust/30"
+        className="h-11 w-full appearance-none rounded-xl border border-ink/12 bg-white/80 pl-3 pr-10 text-sm text-ink outline-none focus:border-rust/40 focus:ring-2 focus:ring-rust/30"
         {...props}
       />
-      <ChevronDown
-        aria-hidden
-        className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink/45"
-      />
+      <span className="pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-center text-ink/45">
+        <ChevronDown aria-hidden className="h-4 w-4" />
+      </span>
     </div>
   );
 }

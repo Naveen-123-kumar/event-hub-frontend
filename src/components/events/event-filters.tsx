@@ -2,10 +2,21 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Select } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { mockCities } from "@/lib/mocks/data";
+
+const CATEGORIES = [
+  "Music",
+  "Comedy",
+  "Theatre",
+  "Sports",
+  "Conference",
+  "Workshop",
+  "Festival",
+  "Other",
+];
 
 export function EventFilters() {
   const router = useRouter();
@@ -14,8 +25,12 @@ export function EventFilters() {
   const [q, setQ] = useState(params.get("q") ?? "");
   const [city, setCity] = useState(params.get("city") ?? "");
   const [sort, setSort] = useState(params.get("sort") ?? "startDate");
-  const [status, setStatus] = useState(params.get("status") ?? "");
+  const [category, setCategory] = useState(params.get("category") ?? "");
+  const [minPrice, setMinPrice] = useState(params.get("minPrice") ?? "");
+  const [maxPrice, setMaxPrice] = useState(params.get("maxPrice") ?? "");
   const debouncedQ = useDebouncedValue(q.trim());
+  const debouncedMin = useDebouncedValue(minPrice.trim());
+  const debouncedMax = useDebouncedValue(maxPrice.trim());
   const skipFirst = useRef(true);
 
   useEffect(() => {
@@ -27,16 +42,18 @@ export function EventFilters() {
     if (debouncedQ) next.set("q", debouncedQ);
     if (city) next.set("city", city);
     if (sort && sort !== "startDate") next.set("sort", sort);
-    if (status) next.set("status", status);
+    if (category) next.set("category", category);
+    if (debouncedMin) next.set("minPrice", debouncedMin);
+    if (debouncedMax) next.set("maxPrice", debouncedMax);
     const qs = next.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname);
-  }, [city, debouncedQ, pathname, router, sort, status]);
+  }, [category, city, debouncedMax, debouncedMin, debouncedQ, pathname, router, sort]);
 
   return (
-    <div className="grid w-full min-w-0 gap-2 sm:grid-cols-2 lg:w-[40rem] lg:grid-cols-4">
+    <div className="grid w-full min-w-0 gap-2 md:grid-cols-2 xl:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,0.85fr))_minmax(11rem,0.9fr)]">
       <SearchInput
-        className="max-w-none"
-        placeholder="Search title, venue, city"
+        className="max-w-none md:col-span-2 xl:col-span-1"
+        placeholder="Search title, venue, city, organizer"
         value={q}
         loading={q.trim() !== debouncedQ}
         onChange={setQ}
@@ -48,12 +65,13 @@ export function EventFilters() {
           <option key={cityName}>{cityName}</option>
         ))}
       </Select>
-      <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter status">
-        <option value="">Any status</option>
-        <option value="PUBLISHED">Published</option>
-        <option value="DRAFT">Draft</option>
-        <option value="CANCELLED">Cancelled</option>
-        <option value="COMPLETED">Completed</option>
+      <Select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter category">
+        <option value="">All categories</option>
+        {CATEGORIES.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
       </Select>
       <Select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort events">
         <option value="startDate">Date</option>
@@ -65,6 +83,28 @@ export function EventFilters() {
         <option value="price">Price</option>
         <option value="-price">Price, high first</option>
       </Select>
+      <div className="grid grid-cols-2 gap-2">
+        <Input
+          type="number"
+          min={0}
+          inputMode="numeric"
+          placeholder="Min ₹"
+          value={minPrice}
+          onChange={(e) => setMinPrice(e.target.value)}
+          aria-label="Minimum price"
+          className="[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        />
+        <Input
+          type="number"
+          min={0}
+          inputMode="numeric"
+          placeholder="Max ₹"
+          value={maxPrice}
+          onChange={(e) => setMaxPrice(e.target.value)}
+          aria-label="Maximum price"
+          className="[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        />
+      </div>
     </div>
   );
 }

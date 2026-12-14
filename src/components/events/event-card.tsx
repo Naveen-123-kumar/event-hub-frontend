@@ -35,6 +35,9 @@ function EventCardInner({ event }: { event: EventRecord }) {
             <MapPin className="h-3.5 w-3.5" />
             {event.venue}, {event.city}
           </p>
+          {event.organizationName ? (
+            <p className="text-xs text-ink/45">By {event.organizationName}</p>
+          ) : null}
         </div>
       </Card>
     </Link>

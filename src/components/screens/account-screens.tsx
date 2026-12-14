@@ -1,21 +1,30 @@
 "use client";
 
 import { Form, Formik } from "formik";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { RequireAuth } from "@/components/layout/require-auth";
+import { CustomerShell } from "@/components/layout/customer-shell";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
-import { Field, Input } from "@/components/ui/input";
+import { Field, Input, PasswordInput } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import {
+  changePasswordRequest,
   deleteMyAccountRequest,
   dismissNotification,
+  getCustomerPreferences,
   listFaqs,
   listNotifications,
   markNotificationRead,
+  updateNotificationPreferences,
+  updateProfileRequest,
 } from "@/lib/api/services";
-import { deleteAccountSchema } from "@/lib/validation/schemas";
+import {
+  changePasswordSchema,
+  deleteAccountSchema,
+  updateProfileSchema,
+} from "@/lib/validation/schemas";
 import { useToastStore } from "@/stores/toast-store";
 import { DismissButton } from "@/components/ui/dismiss-button";
 import { formatDateTime } from "@/lib/format";
@@ -54,9 +63,10 @@ export function NotificationsScreen() {
   }, [debouncedSearch, page]);
 
   return (
-    <RequireAuth>
-      <div className="mx-auto max-w-3xl px-4 py-10">
+    <CustomerShell>
+      <div>
         <h1 className="font-display text-4xl">Notifications</h1>
+        <p className="mt-2 text-sm text-ink/55">Booking, payment, and event alerts.</p>
         <SearchInput
           className="mt-4"
           placeholder="Search notifications"
@@ -117,28 +127,202 @@ export function NotificationsScreen() {
           </div>
         ) : null}
       </div>
-    </RequireAuth>
+    </CustomerShell>
   );
 }
 
 export function ProfileScreen() {
   const router = useRouter();
-  const { user, logout } = useAuthStore();
+  const { user, logout, patchUser, hydrate } = useAuthStore();
   const push = useToastStore((s) => s.push);
+  const [prefs, setPrefs] = useState({
+    booking: true,
+    payment: true,
+    event: true,
+    marketing: false,
+  });
+  const [prefsLoading, setPrefsLoading] = useState(false);
+
+  useEffect(() => {
+    getCustomerPreferences()
+      .then((data) => {
+        if (data.notificationPreferences) {
+          setPrefs({
+            booking: data.notificationPreferences.booking ?? true,
+            payment: data.notificationPreferences.payment ?? true,
+            event: data.notificationPreferences.event ?? true,
+            marketing: data.notificationPreferences.marketing ?? false,
+          });
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   return (
-    <RequireAuth>
-      <div className="mx-auto max-w-xl px-4 py-10">
+    <CustomerShell>
+      <div className="max-w-xl">
         <h1 className="font-display text-4xl">Profile</h1>
+        <p className="mt-2 text-sm text-ink/55">Update your details, password, and notification preferences.</p>
+
         <Card className="mt-6 grid gap-3 p-6">
           <Row label="Email" value={user?.email} />
           <Row label="Role" value={user?.role ? roleLabel(user.role) : ""} />
-          <Row label="User ID" value={user?.id} />
-          <Row label="Organization" value={user?.organizationId ?? "Personal"} />
+          <Formik
+            enableReinitialize
+            initialValues={{ name: user?.name ?? "", phone: user?.phone ?? "" }}
+            validationSchema={updateProfileSchema}
+            onSubmit={async (values, helpers) => {
+              try {
+                const profile = await updateProfileRequest({
+                  name: values.name.trim(),
+                  phone: values.phone.trim() || null,
+                });
+                patchUser({
+                  name: profile.name,
+                  phone: profile.phone ?? undefined,
+                });
+                await hydrate();
+                push({ title: "Profile updated" });
+              } catch (error) {
+                helpers.setStatus(error instanceof Error ? error.message : "Could not update profile");
+              } finally {
+                helpers.setSubmitting(false);
+              }
+            }}
+          >
+            {({ values, errors, touched, handleChange, handleBlur, isSubmitting, status }) => (
+              <Form className="mt-2 grid gap-4" noValidate>
+                <Field label="Name" error={touched.name ? errors.name : undefined}>
+                  <Input
+                    name="name"
+                    value={values.name}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    aria-invalid={Boolean(touched.name && errors.name)}
+                  />
+                </Field>
+                <Field label="Phone" error={touched.phone ? errors.phone : undefined}>
+                  <Input
+                    name="phone"
+                    value={values.phone}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    aria-invalid={Boolean(touched.phone && errors.phone)}
+                  />
+                </Field>
+                {status ? <p className="text-sm text-red-600">{status}</p> : null}
+                <Button type="submit" disabled={isSubmitting}>
+                  {isSubmitting ? "Saving…" : "Save profile"}
+                </Button>
+              </Form>
+            )}
+          </Formik>
           <Button variant="outline" onClick={logout}>
             Sign out
           </Button>
         </Card>
+
+        <Card className="mt-6 grid gap-3 p-6">
+          <h2 className="font-display text-2xl">Change password</h2>
+          <Formik
+            initialValues={{ currentPassword: "", newPassword: "", confirmPassword: "" }}
+            validationSchema={changePasswordSchema}
+            onSubmit={async (values, helpers) => {
+              try {
+                await changePasswordRequest({
+                  currentPassword: values.currentPassword,
+                  newPassword: values.newPassword,
+                });
+                helpers.resetForm();
+                push({ title: "Password updated" });
+              } catch (error) {
+                helpers.setStatus(error instanceof Error ? error.message : "Could not change password");
+              } finally {
+                helpers.setSubmitting(false);
+              }
+            }}
+          >
+            {({ values, errors, touched, handleChange, handleBlur, isSubmitting, status }) => (
+              <Form className="grid gap-4" noValidate>
+                <Field label="Current password" error={touched.currentPassword ? errors.currentPassword : undefined}>
+                  <PasswordInput
+                    name="currentPassword"
+                    value={values.currentPassword}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    aria-invalid={Boolean(touched.currentPassword && errors.currentPassword)}
+                  />
+                </Field>
+                <Field label="New password" error={touched.newPassword ? errors.newPassword : undefined}>
+                  <PasswordInput
+                    name="newPassword"
+                    value={values.newPassword}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    aria-invalid={Boolean(touched.newPassword && errors.newPassword)}
+                  />
+                </Field>
+                <Field label="Confirm new password" error={touched.confirmPassword ? errors.confirmPassword : undefined}>
+                  <PasswordInput
+                    name="confirmPassword"
+                    value={values.confirmPassword}
+                    onChange={handleChange}
+                    onBlur={handleBlur}
+                    aria-invalid={Boolean(touched.confirmPassword && errors.confirmPassword)}
+                  />
+                </Field>
+                {status ? <p className="text-sm text-red-600">{status}</p> : null}
+                <Button type="submit" disabled={isSubmitting}>
+                  {isSubmitting ? "Updating…" : "Update password"}
+                </Button>
+              </Form>
+            )}
+          </Formik>
+        </Card>
+
+        <Card className="mt-6 grid gap-3 p-6">
+          <h2 className="font-display text-2xl">Notification preferences</h2>
+          <p className="text-sm text-ink/60">Choose which alerts land in your inbox.</p>
+          {(
+            [
+              ["booking", "Booking updates"],
+              ["payment", "Payment updates"],
+              ["event", "Event updates"],
+              ["marketing", "Marketing"],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="flex items-center justify-between gap-3 text-sm">
+              <span>{label}</span>
+              <input
+                type="checkbox"
+                checked={prefs[key]}
+                onChange={(event) => setPrefs((prev) => ({ ...prev, [key]: event.target.checked }))}
+              />
+            </label>
+          ))}
+          <Button
+            variant="outline"
+            disabled={prefsLoading}
+            onClick={async () => {
+              setPrefsLoading(true);
+              try {
+                await updateNotificationPreferences(prefs);
+                push({ title: "Preferences saved" });
+              } catch (error) {
+                push({
+                  title: "Could not save preferences",
+                  description: error instanceof Error ? error.message : "",
+                  tone: "err",
+                });
+              } finally {
+                setPrefsLoading(false);
+              }
+            }}
+          >
+            {prefsLoading ? "Saving…" : "Save preferences"}
+          </Button>
+        </Card>
+
         <Card className="mt-6 grid gap-3 p-6">
           <h2 className="font-display text-2xl">Delete account</h2>
           <p className="text-sm text-ink/60">
@@ -196,7 +380,7 @@ export function ProfileScreen() {
           </Formik>
         </Card>
       </div>
-    </RequireAuth>
+    </CustomerShell>
   );
 }
 
@@ -215,7 +399,7 @@ export function FaqScreen() {
     listFaqs().then(setFaqs);
   }, []);
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10">
+    <CustomerShell allowGuest>
       <h1 className="font-display text-4xl">FAQ</h1>
       <p className="mt-2 text-sm text-ink/55">Sourced from Strapi when the CMS is up.</p>
       <div className="mt-6 grid gap-3">
@@ -226,7 +410,14 @@ export function FaqScreen() {
           </Card>
         ))}
       </div>
-    </div>
+      <p className="mt-6 text-sm text-ink/55">
+        Need more help?{" "}
+        <Link href="/customer/support" className="underline">
+          Open a support ticket
+        </Link>
+        .
+      </p>
+    </CustomerShell>
   );
 }
 

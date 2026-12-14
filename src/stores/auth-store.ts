@@ -12,6 +12,7 @@ interface AuthState {
   hydrated: boolean;
   pendingEmailOtp: EmailOtpChallenge | null;
   hydrate: () => Promise<void>;
+  patchUser: (patch: Partial<AuthUser>) => void;
   syncSessionState: () => () => void;
   /** Password step — email OTP challenge (no session) or session */
   beginPasswordLogin: (
@@ -98,6 +99,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             email: session.email,
             role: session.role,
             organizationId: session.organizationId,
+            name: session.name,
+            phone: session.phone,
+            isEmailVerified: session.isEmailVerified,
           },
           hydrated: true,
           pendingEmailOtp: null,
@@ -145,6 +149,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return user;
   },
   clearPendingEmailOtp: () => set({ pendingEmailOtp: null }),
+  patchUser: (patch) => {
+    const current = get().user;
+    if (!current) return;
+    set({ user: { ...current, ...patch } });
+  },
   logout: () => {
     const refreshToken = tokenStore.getRefresh();
     void apiClient

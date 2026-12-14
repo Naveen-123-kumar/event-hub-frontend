@@ -21,7 +21,9 @@ export function SearchInput({
 }) {
   return (
     <div className={cn("relative w-full max-w-sm", className)}>
-      <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink/40" />
+      <span className="pointer-events-none absolute inset-y-0 left-0 flex w-10 items-center justify-center text-ink/40">
+        <Search aria-hidden className="h-4 w-4" />
+      </span>
       <Input
         type="text"
         value={value}
@@ -31,14 +33,16 @@ export function SearchInput({
         className="pl-10 pr-16"
       />
       {loading ? (
-        <LoaderCircle aria-label="Searching" className="absolute right-10 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-ink/45" />
+        <span className="pointer-events-none absolute inset-y-0 right-10 flex items-center text-ink/45">
+          <LoaderCircle aria-label="Searching" className="h-4 w-4 animate-spin" />
+        </span>
       ) : null}
       {value ? (
         <button
           type="button"
           aria-label="Clear search"
           onClick={() => onChange("")}
-          className="absolute right-2 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full text-ink/45 hover:bg-ink/5 hover:text-ink"
+          className="absolute inset-y-0 right-1.5 my-auto grid h-7 w-7 place-items-center rounded-full text-ink/45 hover:bg-ink/5 hover:text-ink"
         >
           <X aria-hidden className="h-4 w-4" />
         </button>

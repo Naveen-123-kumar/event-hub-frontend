@@ -9,7 +9,7 @@ import {
 } from "../mocks/data";
 import { bookingTotal, lineTotal } from "../booking-math";
 import { pageCache } from "../cache";
-import { createIdempotencyKey, consumeIdempotencyKey } from "../idempotency";
+import { createIdempotencyKey, trackIdempotentRequest } from "../idempotency";
 import type {
   BookingRecord,
   AuditLogRecord,
@@ -398,17 +398,30 @@ export async function listEvents(opts?: {
   page?: number;
   sort?: string;
   status?: string;
+  category?: string;
+  minPrice?: number;
+  maxPrice?: number;
   liveOnly?: boolean;
 }) {
   const page = opts?.page ?? 1;
   const limit = 9;
-  const cacheKey = `events:${opts?.liveOnly ? "live" : "catalog"}:${opts?.q ?? ""}:${opts?.city ?? ""}:${opts?.sort ?? ""}:${opts?.status ?? ""}:${page}`;
+  const cacheKey = `events:${opts?.liveOnly ? "live" : "catalog"}:${opts?.q ?? ""}:${opts?.city ?? ""}:${opts?.sort ?? ""}:${opts?.status ?? ""}:${opts?.category ?? ""}:${opts?.minPrice ?? ""}:${opts?.maxPrice ?? ""}:${page}`;
 
   return pageCache.wrap(cacheKey, 30_000, async () => {
     if (await isLiveApi()) {
       try {
         const { data } = await apiClient.get("/events", {
-          params: { q: opts?.q, city: opts?.city, page, limit, sort: opts?.sort, status: opts?.status },
+          params: {
+            q: opts?.q,
+            city: opts?.city,
+            page,
+            limit,
+            sort: opts?.sort,
+            status: opts?.status,
+            category: opts?.category,
+            minPrice: opts?.minPrice,
+            maxPrice: opts?.maxPrice,
+          },
         });
         const rows = (data?.data ?? []) as EventRecord[];
         if (opts?.liveOnly || (rows.length && data?.pagination)) {
@@ -691,20 +704,243 @@ export async function createTicket(eventId: string, input: Partial<TicketRecord>
   return { _id: `tkt_${Date.now()}`, eventId, ...input };
 }
 
-export async function createBooking(eventId: string, items: CartItem[]) {
+export async function createBooking(
+  eventId: string,
+  items: CartItem[],
+  idempotencyKey?: string,
+  couponCode?: string,
+) {
   const payload = {
     eventId,
     items: items.map((item) => ({ ticketId: item.ticketId, quantity: item.quantity })),
+    ...(couponCode?.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
   };
   const liveIds = isMongoId(eventId) && items.every((item) => isMongoId(item.ticketId));
   if (liveIds && (await isLiveApi())) {
     try {
-      return await bffData<BookingRecord>(apiClient.post("/bookings", payload));
+      const key = idempotencyKey ?? createIdempotencyKey("booking");
+      return await bffData<BookingRecord>(
+        apiClient.post("/bookings", payload, { headers: { "Idempotency-Key": key } }),
+      );
     } catch (error) {
       throw new Error(axiosMessage(error));
     }
   }
   return holdCatalogBooking(eventId, items);
+}
+
+export async function requestBookingRefund(bookingId: string, reason: string) {
+  if (!(await isLiveApi())) {
+    return { requested: true };
+  }
+  try {
+    return await bffData<{ booking: BookingRecord; ticket: SupportTicketRecord }>(
+      apiClient.post(`/bookings/${bookingId}/refund-request`, { reason }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function listMyPayments(query: { page?: number; limit?: number } = {}) {
+  if (!(await isLiveApi())) {
+    return {
+      data: [] as PaymentRecord[],
+      pagination: { page: 1, limit: 20, total: 0, pages: 1 },
+    };
+  }
+  try {
+    return await paginatedData<PaymentRecord>(
+      apiClient.get("/payments/me", {
+        params: { page: query.page ?? 1, limit: query.limit ?? 20 },
+      }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updateProfileRequest(input: { name?: string; phone?: string | null }) {
+  if (!(await isLiveApi())) {
+    return { ...input, id: "usr_customer", email: "customer@eventhub.dev", role: "customer" as const };
+  }
+  try {
+    return await bffData<{
+      id: string;
+      email: string;
+      name?: string;
+      phone?: string;
+      role: UserRecord["role"];
+      organizationId?: string;
+      isEmailVerified?: boolean;
+    }>(apiClient.patch("/auth/profile", input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function changePasswordRequest(input: {
+  currentPassword: string;
+  newPassword: string;
+}) {
+  if (!(await isLiveApi())) return { success: true };
+  try {
+    await apiClient.post("/auth/change-password", input);
+    return { success: true };
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function createSupportTicketRequest(input: {
+  subject: string;
+  description: string;
+  bookingId?: string;
+}) {
+  if (!(await isLiveApi())) {
+    return {
+      _id: `tkt_${Date.now()}`,
+      userId: "usr_customer",
+      subject: input.subject,
+      description: input.description,
+      bookingId: input.bookingId,
+      status: "open" as const,
+      priority: "normal" as const,
+      createdAt: new Date().toISOString(),
+    };
+  }
+  try {
+    return await bffData<SupportTicketRecord>(apiClient.post("/support/tickets", input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function reportEventRequest(eventId: string, reason: string) {
+  try {
+    return await bffData<{ _id: string }>(apiClient.post(`/events/${eventId}/reports`, { reason }));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function getCustomerPreferences() {
+  try {
+    return await bffData<{
+      notificationPreferences?: {
+        booking?: boolean;
+        payment?: boolean;
+        event?: boolean;
+        marketing?: boolean;
+      };
+      wishlistEventIds?: string[];
+      recentlyViewedEventIds?: string[];
+    }>(apiClient.get("/customer/preferences"));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function updateNotificationPreferences(prefs: {
+  booking?: boolean;
+  payment?: boolean;
+  event?: boolean;
+  marketing?: boolean;
+}) {
+  try {
+    return await bffData(apiClient.patch("/customer/preferences/notifications", prefs));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function listWishlist() {
+  try {
+    return await bffData<EventRecord[]>(apiClient.get("/customer/wishlist"));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function toggleWishlist(eventId: string) {
+  try {
+    return await bffData<{ wishlisted: boolean; wishlistEventIds: string[] }>(
+      apiClient.post(`/customer/wishlist/${eventId}`),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function listRecentlyViewed() {
+  try {
+    return await bffData<EventRecord[]>(apiClient.get("/customer/recently-viewed"));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function trackRecentlyViewed(eventId: string) {
+  try {
+    return await bffData<string[]>(apiClient.post(`/customer/recently-viewed/${eventId}`));
+  } catch {
+    return [];
+  }
+}
+
+export async function listEventReviews(eventId: string, page = 1) {
+  try {
+    const { data } = await apiClient.get(`/customer/reviews/${eventId}`, {
+      params: { page, limit: 20 },
+    });
+    return {
+      data: (data?.data ?? []) as Array<{
+        _id: string;
+        rating: number;
+        title?: string;
+        body?: string;
+        userId?: { name?: string; email?: string };
+        createdAt: string;
+      }>,
+      averageRating: Number(data?.averageRating ?? 0),
+      reviewCount: Number(data?.reviewCount ?? 0),
+      pagination: data?.pagination ?? { page, limit: 20, total: 0, pages: 1 },
+    };
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function createEventReview(input: {
+  eventId: string;
+  rating: number;
+  title?: string;
+  body?: string;
+}) {
+  try {
+    return await bffData(apiClient.post("/customer/reviews", input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function validateCouponRequest(input: {
+  code: string;
+  organizationId?: string;
+  totalAmount: number;
+}) {
+  try {
+    return await bffData<{
+      code: string;
+      description?: string;
+      percentOff?: number;
+      amountOff?: number;
+      discount: number;
+      finalAmount: number;
+    }>(apiClient.post("/customer/coupons/validate", input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
 }
 
 export async function listMyBookings(): Promise<BookingRecord[]>;
@@ -778,36 +1014,37 @@ export async function createPayment(
   paymentMethod?: string,
 ) {
   const key = idempotencyKey ?? createIdempotencyKey();
-  const { duplicate } = consumeIdempotencyKey(key);
-  if (duplicate) {
-    return { duplicate: true, key, message: "Payment already in progress" };
-  }
-  if (isMongoId(bookingId) && (await isLiveApi())) {
-    try {
-      const { data } = await apiClient.post(
-        "/payments/create",
-        { bookingId, idempotencyKey: key, paymentMethod },
-        { headers: { "Idempotency-Key": key } },
-      );
-      const payload = (data?.data ?? data) as {
-        razorpayOrderId?: string;
-        amount?: number;
-        amountPaise?: number;
-        currency?: string;
-        keyId?: string;
-      };
-      return { duplicate: false, key, paymentMethod, ...payload };
-    } catch (error) {
-      throw new Error(axiosMessage(error));
+
+  return trackIdempotentRequest(key, async () => {
+    if (isMongoId(bookingId) && (await isLiveApi())) {
+      try {
+        const { data } = await apiClient.post(
+          "/payments/create",
+          { bookingId, idempotencyKey: key, paymentMethod },
+          { headers: { "Idempotency-Key": key } },
+        );
+        const payload = (data?.data ?? data) as {
+          razorpayOrderId?: string;
+          amount?: number;
+          amountPaise?: number;
+          currency?: string;
+          keyId?: string;
+        };
+        return { duplicate: false as const, key, paymentMethod, ...payload };
+      } catch (error) {
+        throw new Error(axiosMessage(error));
+      }
     }
-  }
-  return {
-    duplicate: false,
-    key,
-    razorpayOrderId: `order_${key.slice(-8)}`,
-    amount: mockBookings.find((b) => b._id === bookingId)?.totalAmount ?? 0,
-    paymentMethod,
-  };
+    return {
+      duplicate: false as const,
+      key,
+      razorpayOrderId: `order_${key.slice(-8)}`,
+      amount: mockBookings.find((b) => b._id === bookingId)?.totalAmount ?? 0,
+      amountPaise: Math.round((mockBookings.find((b) => b._id === bookingId)?.totalAmount ?? 0) * 100),
+      currency: "INR",
+      paymentMethod,
+    };
+  });
 }
 
 export async function verifyPayment(payload: {

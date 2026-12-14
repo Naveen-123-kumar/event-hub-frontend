@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { RequireAuth } from "@/components/layout/require-auth";
 import { EventDetailScreen } from "@/components/screens/events-screens";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getEventSsr, getPublishedEventsForSitemap } from "@/lib/server/events";
@@ -23,13 +22,7 @@ export async function generateMetadata({
 
 export default function Page({ params }: PageProps<"/events/[id]">) {
   return (
-    <Suspense
-      fallback={
-        <div className="mx-auto max-w-5xl px-4 py-10">
-          <Skeleton className="h-[420px]" />
-        </div>
-      }
-    >
+    <Suspense fallback={<Skeleton className="mx-4 my-6 h-[420px] sm:mx-6 lg:mx-8" />}>
       <EventDetail params={params} />
     </Suspense>
   );
@@ -41,12 +34,12 @@ async function EventDetail({ params }: Pick<PageProps<"/events/[id]">, "params">
   if (!event) notFound();
 
   return (
-    <RequireAuth>
+    <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(eventJsonLd(event)) }}
       />
       <EventDetailScreen initialEvent={event} />
-    </RequireAuth>
+    </>
   );
 }

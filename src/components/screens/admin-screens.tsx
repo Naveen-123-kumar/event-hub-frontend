@@ -483,7 +483,16 @@ function EventDetailsDialog({
             <DetailValue label="Capacity" value={String(event.capacity)} />
             <DetailValue label="Registrations" value={String(event.registeredCount)} />
             <DetailValue label="Status" value={event.status} />
-            {event.organizationId ? <DetailValue label="Organization ID" value={event.organizationId} /> : null}
+            {event.organizationId ? (
+              <DetailValue
+                label="Organization ID"
+                value={
+                  typeof event.organizationId === "string"
+                    ? event.organizationId
+                    : event.organizationId._id
+                }
+              />
+            ) : null}
           </div>
           <div className="mt-5">
             <DetailValue label="Description" value={event.description || "—"} />
@@ -538,6 +547,7 @@ function EventEditDialog({
               title: event.title,
               venue: event.venue,
               city: event.city,
+              category: event.category ?? "",
               capacity: event.capacity,
               description: event.description ?? "",
               startAt: dateTimeToLocalInput(event.startDate),
@@ -551,6 +561,7 @@ function EventEditDialog({
                   title: values.title.trim(),
                   venue: values.venue.trim(),
                   city: values.city.trim(),
+                  category: values.category.trim() || undefined,
                   capacity: Number(values.capacity),
                   description: values.description.trim(),
                   startDate: dateTimeLocalToIso(values.startAt),
@@ -575,6 +586,9 @@ function EventEditDialog({
                 </Field>
                 <Field label="City" error={touched.city ? errors.city : undefined}>
                   <Input name="city" value={values.city} onChange={handleChange} onBlur={handleBlur} />
+                </Field>
+                <Field label="Category" error={touched.category ? errors.category : undefined}>
+                  <Input name="category" value={values.category} onChange={handleChange} onBlur={handleBlur} placeholder="Music, Comedy, Workshop…" />
                 </Field>
                 <Field label="Capacity" error={touched.capacity ? errors.capacity : undefined}>
                   <Input name="capacity" type="number" value={values.capacity} onChange={handleChange} onBlur={handleBlur} />
@@ -626,6 +640,7 @@ export function AdminEventCreateScreen() {
           title: "",
           venue: "",
           city: "Hyderabad",
+          category: "",
           capacity: 200,
           description: "",
           startAt: "",
@@ -649,6 +664,7 @@ export function AdminEventCreateScreen() {
               title: values.title,
               venue: values.venue,
               city: values.city,
+              category: values.category.trim() || undefined,
               capacity: Number(values.capacity),
               description: values.description,
               startDate: dateTimeLocalToIso(values.startAt),
@@ -699,6 +715,16 @@ export function AdminEventCreateScreen() {
                 onChange={handleChange}
                 onBlur={handleBlur}
                 aria-invalid={Boolean(touched.city && errors.city)}
+              />
+            </Field>
+            <Field label="Category" error={touched.category ? errors.category : undefined}>
+              <Input
+                name="category"
+                value={values.category}
+                onChange={handleChange}
+                onBlur={handleBlur}
+                placeholder="Music, Comedy, Workshop…"
+                aria-invalid={Boolean(touched.category && errors.category)}
               />
             </Field>
             <Field label="Capacity" error={touched.capacity ? errors.capacity : undefined}>

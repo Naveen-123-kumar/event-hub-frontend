@@ -13,4 +13,8 @@ describe("BFF path map", () => {
   it("forwards a cancel path", () => {
     expect(mapBffPathToBackend(["bookings", "abc", "cancel"])).toBe("/api/bookings/abc/cancel");
   });
+
+  it("forwards customer wishlist paths", () => {
+    expect(mapBffPathToBackend(["customer", "wishlist"])).toBe("/api/customer/wishlist");
+  });
 });

@@ -57,6 +57,7 @@ export const eventCreateSchema = Yup.object({
   title: Yup.string().trim().required("Title is required").min(3, "Title must be at least 3 characters"),
   venue: Yup.string().trim().required("Venue is required"),
   city: Yup.string().trim().required("City is required"),
+  category: Yup.string().trim().max(80),
   capacity: Yup.number()
     .typeError("Capacity must be a number")
     .required("Capacity is required")
@@ -117,6 +118,7 @@ export const eventUpdateSchema = Yup.object({
   title: Yup.string().trim().required("Title is required").min(3, "Title must be at least 3 characters"),
   venue: Yup.string().trim().required("Venue is required"),
   city: Yup.string().trim().required("City is required"),
+  category: Yup.string().trim().max(80),
   capacity: Yup.number()
     .typeError("Capacity must be a number")
     .required("Capacity is required")
@@ -200,4 +202,46 @@ export const deleteAccountSchema = Yup.object({
   confirm: Yup.string()
     .required("Type DELETE to confirm")
     .oneOf(["DELETE"], "Type DELETE to confirm"),
+});
+
+export const updateProfileSchema = Yup.object({
+  name: Yup.string().trim().min(2, "Name must be at least 2 characters").max(100).required("Name is required"),
+  phone: Yup.string().trim().max(30, "Phone is too long"),
+});
+
+export const changePasswordSchema = Yup.object({
+  currentPassword: Yup.string().required("Current password is required"),
+  newPassword: password,
+  confirmPassword: Yup.string()
+    .required("Confirm your new password")
+    .oneOf([Yup.ref("newPassword")], "Passwords must match"),
+});
+
+export const supportTicketSchema = Yup.object({
+  subject: Yup.string().trim().required("Subject is required").min(3, "Subject must be at least 3 characters").max(200),
+  description: Yup.string()
+    .trim()
+    .required("Description is required")
+    .min(10, "Please provide at least 10 characters")
+    .max(5000),
+  bookingId: Yup.string().trim(),
+});
+
+export const refundRequestSchema = Yup.object({
+  reason: Yup.string()
+    .trim()
+    .required("Reason is required")
+    .min(10, "Please provide at least 10 characters")
+    .max(2000),
+});
+
+export const eventReviewSchema = Yup.object({
+  rating: Yup.number()
+    .typeError("Rating is required")
+    .required("Rating is required")
+    .integer()
+    .min(1)
+    .max(5),
+  title: Yup.string().trim().max(120),
+  body: Yup.string().trim().max(2000),
 });

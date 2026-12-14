@@ -8,10 +8,8 @@ import { Button } from "@/components/ui/button";
 import { dashboardLabelForRole, dashboardPathForRole, isAdminRole } from "@/lib/roles";
 import { useAuthStore } from "@/stores/auth-store";
 
-const links = [
+const publicLinks = [
   { href: "/events", label: "Events" },
-  { href: "/bookings", label: "My bookings" },
-  { href: "/notifications", label: "Alerts" },
   { href: "/faq", label: "FAQ" },
 ];
 
@@ -19,6 +17,24 @@ export function SiteHeader() {
   const router = useRouter();
   const { user, logout } = useAuthStore();
   const [open, setOpen] = useState(false);
+  const isCustomer = user?.role === "customer";
+
+  // Customers use CustomerShell sidebar for workspace nav — keep top nav light like admin roles.
+  const links = user
+    ? isCustomer
+      ? [
+          { href: "/events", label: "Events" },
+          { href: "/faq", label: "FAQ" },
+        ]
+      : [
+          { href: "/events", label: "Events" },
+          { href: "/bookings", label: "My bookings" },
+          { href: "/notifications", label: "Alerts" },
+          { href: "/faq", label: "FAQ" },
+        ]
+    : publicLinks;
+
+  const showWorkspaceButton = Boolean(user && (isAdminRole(user.role) || isCustomer));
 
   return (
     <header className="sticky top-0 z-40 border-b border-ink/8 bg-parchment/85 backdrop-blur-md">
@@ -43,7 +59,7 @@ export function SiteHeader() {
         <div className="hidden items-center gap-2 md:flex">
           {user ? (
             <>
-              {isAdminRole(user.role) ? (
+              {showWorkspaceButton ? (
                 <Link href={dashboardPathForRole(user.role)}>
                   <Button size="sm" variant="outline">
                     {dashboardLabelForRole(user.role)}
@@ -51,7 +67,7 @@ export function SiteHeader() {
                 </Link>
               ) : null}
               <Link href="/profile" className="max-w-[10rem] truncate text-sm text-ink/70 lg:max-w-[14rem]">
-                {user.email || "Account"}
+                {user.name || user.email || "Account"}
               </Link>
               <Button
                 size="sm"
@@ -97,14 +113,14 @@ export function SiteHeader() {
             ))}
             {user ? (
               <>
-                <Link href="/profile" onClick={() => setOpen(false)} className="truncate">
-                  {user.email || "Account"}
-                </Link>
-                {isAdminRole(user.role) ? (
+                {showWorkspaceButton ? (
                   <Link href={dashboardPathForRole(user.role)} onClick={() => setOpen(false)}>
                     {dashboardLabelForRole(user.role)}
                   </Link>
                 ) : null}
+                <Link href="/profile" onClick={() => setOpen(false)} className="truncate">
+                  {user.name || user.email || "Account"}
+                </Link>
                 <button
                   type="button"
                   className="text-left"

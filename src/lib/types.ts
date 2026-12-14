@@ -34,6 +34,8 @@ export interface AuthUser {
   role: UserRole;
   organizationId?: string;
   isEmailVerified?: boolean;
+  name?: string;
+  phone?: string;
 }
 
 export interface EmailOtpChallenge {
@@ -55,7 +57,8 @@ export interface EventRecord {
   capacity: number;
   registeredCount: number;
   status: EventStatus;
-  organizationId?: string;
+  organizationId?: string | { _id: string; name?: string };
+  organizationName?: string;
   imageUrl?: string;
   category?: string;
 }
@@ -88,6 +91,9 @@ export interface BookingRecord {
   eventId: string;
   eventTitle?: string;
   items: BookingItem[];
+  subtotalAmount?: number;
+  discountAmount?: number;
+  couponCode?: string;
   totalAmount: number;
   status: BookingStatus;
   paymentStatus: PaymentStatus;

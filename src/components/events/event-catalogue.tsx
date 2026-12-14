@@ -13,25 +13,40 @@ export function EventCatalogue() {
   const q = params.get("q") ?? undefined;
   const city = params.get("city") ?? undefined;
   const sort = params.get("sort") ?? undefined;
-  const status = params.get("status") ?? undefined;
+  const category = params.get("category") ?? undefined;
+  const minPriceRaw = params.get("minPrice");
+  const maxPriceRaw = params.get("maxPrice");
+  const minPrice = minPriceRaw !== null && minPriceRaw !== "" ? Number(minPriceRaw) : undefined;
+  const maxPrice = maxPriceRaw !== null && maxPriceRaw !== "" ? Number(maxPriceRaw) : undefined;
   const page = Number(params.get("page") ?? 1) || 1;
   const [listed, setListed] = useState<Paginated<EventRecord> | null>(null);
 
   useEffect(() => {
     let active = true;
-    listEvents({ q, city, sort, status, page }).then((result) => {
+    listEvents({
+      q,
+      city,
+      sort,
+      category,
+      minPrice: Number.isFinite(minPrice) ? minPrice : undefined,
+      maxPrice: Number.isFinite(maxPrice) ? maxPrice : undefined,
+      page,
+      status: "PUBLISHED",
+    }).then((result) => {
       if (active) setListed(result);
     });
     return () => {
       active = false;
     };
-  }, [q, city, sort, status, page]);
+  }, [q, city, sort, category, minPrice, maxPrice, page]);
 
   const query = new URLSearchParams();
   if (q) query.set("q", q);
   if (city) query.set("city", city);
   if (sort) query.set("sort", sort);
-  if (status) query.set("status", status);
+  if (category) query.set("category", category);
+  if (minPriceRaw) query.set("minPrice", minPriceRaw);
+  if (maxPriceRaw) query.set("maxPrice", maxPriceRaw);
 
   if (!listed) {
     return (
