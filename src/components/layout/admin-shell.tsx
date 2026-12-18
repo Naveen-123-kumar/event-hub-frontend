@@ -40,6 +40,7 @@ const nav: {
   { href: "/admin/customers", label: "Customers", icon: Users, roles: ["super_admin", "organization_admin", "support_agent"] },
   { href: "/admin/payments", label: "Payments", icon: CreditCard, roles: ["super_admin", "organization_admin", "support_agent"] },
   { href: "/admin/notifications", label: "Notifications", icon: Bell, roles: ["super_admin"] },
+  { href: "/notifications", label: "Notifications", icon: Bell, roles: ["organization_admin"] },
   { href: "/admin/analytics", label: "Analytics", icon: BarChart3, roles: ["super_admin", "organization_admin"] },
   { href: "/admin/event-reports", label: "Event reports", icon: Flag, roles: ["super_admin"] },
   { href: "/admin/support", label: "Support", icon: MessageCircle, roles: ["super_admin", "support_agent"] },

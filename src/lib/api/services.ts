@@ -1460,7 +1460,7 @@ export async function listNotifications(query?: {
   limit: number;
   q?: string;
 }): Promise<NotificationRecord[] | Paginated<NotificationRecord>> {
-  if (!(await isLiveApi())) {
+  if (forceMocks) {
     return query
       ? {
           data: [],
@@ -1488,6 +1488,24 @@ export async function listNotifications(query?: {
 export async function markNotificationRead(id: string) {
   try {
     return await apiClient.patch(`/notifications/${id}/read`);
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function getUnreadNotificationCount() {
+  if (forceMocks) return { count: 0 };
+  try {
+    return await bffData<{ count: number }>(apiClient.get("/notifications/unread-count"));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function markAllNotificationsRead() {
+  if (forceMocks) return { updated: 0 };
+  try {
+    return await bffData<{ updated: number }>(apiClient.patch("/notifications/read-all"));
   } catch (error) {
     throw new Error(axiosMessage(error));
   }

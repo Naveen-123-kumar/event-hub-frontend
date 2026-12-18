@@ -7,12 +7,12 @@ import { CustomerShell } from "@/components/layout/customer-shell";
 import { Badge, Card } from "@/components/ui/card";
 import {
   getSupportDashboard,
+  getUnreadNotificationCount,
   listMyBookings,
-  listNotifications,
   listWishlist,
 } from "@/lib/api/services";
 import { formatCurrency, formatDateTime } from "@/lib/format";
-import type { BookingRecord, EventRecord, NotificationRecord, SupportTicketRecord } from "@/lib/types";
+import type { BookingRecord, EventRecord, SupportTicketRecord } from "@/lib/types";
 
 const HOLD_STATUSES = new Set(["PENDING", "RESERVED", "PAYMENT_PENDING"]);
 const CLOSED_STATUSES = new Set(["CANCELLED", "FAILED", "EXPIRED"]);
@@ -31,7 +31,7 @@ function formatCountdown(ms: number) {
 
 export function CustomerDashboardScreen() {
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
-  const [alerts, setAlerts] = useState<NotificationRecord[]>([]);
+  const [unread, setUnread] = useState<number | null>(null);
   const [wishlist, setWishlist] = useState<EventRecord[]>([]);
   const [now, setNow] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -40,12 +40,12 @@ export function CustomerDashboardScreen() {
     let active = true;
     Promise.all([
       listMyBookings({ page: 1, limit: 50 }).catch(() => null),
-      listNotifications({ page: 1, limit: 10 }).catch(() => null),
       listWishlist().catch(() => [] as EventRecord[]),
-    ]).then(([bookingResult, notificationResult, wish]) => {
+      getUnreadNotificationCount().catch(() => null),
+    ]).then(([bookingResult, wish, count]) => {
       if (!active) return;
       if (bookingResult && !Array.isArray(bookingResult)) setBookings(bookingResult.data);
-      if (notificationResult && !Array.isArray(notificationResult)) setAlerts(notificationResult.data);
+      setUnread(count?.count ?? null);
       setWishlist(Array.isArray(wish) ? wish.slice(0, 4) : []);
     }).finally(() => {
       if (active) setLoading(false);
@@ -76,7 +76,6 @@ export function CustomerDashboardScreen() {
     [bookings],
   );
 
-  const unread = alerts.filter((item) => !item.read).length;
   const holdLeft = openHold ? holdMsLeft(openHold) : null;
 
   return (
@@ -109,7 +108,7 @@ export function CustomerDashboardScreen() {
         </Card>
         <Card className="p-5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-ink/45">Alerts</p>
-          <p className="mt-2 font-display text-3xl">{unread}</p>
+          <p className="mt-2 font-display text-3xl">{unread ?? "Unavailable"}</p>
           <p className="text-sm text-ink/55">unread</p>
           <Link href="/notifications" className="mt-3 inline-block text-sm underline">
             View inbox

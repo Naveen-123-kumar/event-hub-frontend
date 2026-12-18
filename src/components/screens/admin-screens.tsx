@@ -21,6 +21,8 @@ import {
   listAssignedEvents,
   listOrganizations,
   listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
   listAdminPayments,
   listUsers,
   getOrganizationReport,
@@ -1264,6 +1266,7 @@ export function AdminPaymentsScreen() {
 }
 
 export function AdminNotificationsScreen() {
+  const role = useAuthStore((state) => state.user?.role);
   const [rows, setRows] = useState<NotificationRecord[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -1272,6 +1275,7 @@ export function AdminNotificationsScreen() {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [sending, setSending] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
   const [error, setError] = useState("");
   const debouncedSearch = useDebouncedValue(search.trim());
   const push = useToastStore((s) => s.push);
@@ -1297,7 +1301,7 @@ export function AdminNotificationsScreen() {
   return (
     <AdminShell>
       <h1 className="font-display text-4xl">Platform notifications</h1>
-      <form
+      {role === "super_admin" ? <form
         className="mt-6 grid max-w-xl gap-3 rounded-3xl border border-ink/8 bg-white/70 p-5"
         onSubmit={async (event) => {
           event.preventDefault();
@@ -1322,7 +1326,30 @@ export function AdminNotificationsScreen() {
         <Input aria-label="Notification title" placeholder="Title" value={title} onChange={(event) => setTitle(event.target.value)} required maxLength={120} />
         <Textarea aria-label="Notification message" placeholder="Message" value={body} onChange={(event) => setBody(event.target.value)} required maxLength={2000} />
         <Button type="submit" disabled={sending}>{sending ? "Sending…" : "Send to users"}</Button>
-      </form>
+      </form> : null}
+      <Button
+        className="mt-4"
+        size="sm"
+        variant="outline"
+        disabled={markingAll || loading}
+        onClick={async () => {
+          setMarkingAll(true);
+          try {
+            await markAllNotificationsRead();
+            setRows((previous) => previous.map((row) => ({ ...row, read: true })));
+          } catch (err) {
+            push({
+              title: "Could not mark notifications as read",
+              description: err instanceof Error ? err.message : "Try again",
+              tone: "err",
+            });
+          } finally {
+            setMarkingAll(false);
+          }
+        }}
+      >
+        {markingAll ? "Updating..." : "Mark all read"}
+      </Button>
       <SearchInput
         className="mt-6"
         placeholder="Search notifications"
@@ -1336,7 +1363,7 @@ export function AdminNotificationsScreen() {
       />
       {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
       <div className="mt-6 grid gap-3">
-        {!loading && rows.length === 0 ? (
+        {!loading && !error && rows.length === 0 ? (
           <p className="text-sm text-ink/55">{debouncedSearch ? "No notifications match your search." : "No notifications."}</p>
         ) : null}
         {rows.map((row) => (
@@ -1349,6 +1376,27 @@ export function AdminNotificationsScreen() {
                 </div>
                 <p className="mt-1 text-sm text-ink/60">{row.body}</p>
               </div>
+              <div className="flex items-center gap-1">
+              {!row.read ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    try {
+                      await markNotificationRead(row.id);
+                      setRows((previous) => previous.map((item) => item.id === row.id ? { ...item, read: true } : item));
+                    } catch (err) {
+                      push({
+                        title: "Could not mark notification as read",
+                        description: err instanceof Error ? err.message : "Try again",
+                        tone: "err",
+                      });
+                    }
+                  }}
+                >
+                  Mark read
+                </Button>
+              ) : <Badge>Read</Badge>}
               <DismissButton
                 onClick={async () => {
                   try {
@@ -1363,6 +1411,7 @@ export function AdminNotificationsScreen() {
                   }
                 }}
               />
+              </div>
             </div>
           </Card>
         ))}

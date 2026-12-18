@@ -16,6 +16,7 @@ import {
   getCustomerPreferences,
   listFaqs,
   listNotifications,
+  markAllNotificationsRead,
   markNotificationRead,
   updateNotificationPreferences,
   updateProfileRequest,
@@ -39,6 +40,7 @@ export function NotificationsScreen() {
   const [pages, setPages] = useState(1);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [markingAll, setMarkingAll] = useState(false);
   const [error, setError] = useState("");
   const debouncedSearch = useDebouncedValue(search.trim());
 
@@ -65,7 +67,28 @@ export function NotificationsScreen() {
   return (
     <CustomerShell>
       <div>
-        <h1 className="font-display text-4xl">Notifications</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="font-display text-4xl">Notifications</h1>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={markingAll || loading}
+            onClick={async () => {
+              setMarkingAll(true);
+              try {
+                await markAllNotificationsRead();
+                setItems((prev) => prev.map((item) => ({ ...item, read: true })));
+                setError("");
+              } catch (actionError) {
+                setError(actionError instanceof Error ? actionError.message : "Could not mark notifications as read");
+              } finally {
+                setMarkingAll(false);
+              }
+            }}
+          >
+            {markingAll ? "Updating..." : "Mark all read"}
+          </Button>
+        </div>
         <p className="mt-2 text-sm text-ink/55">Booking, payment, and event alerts.</p>
         <SearchInput
           className="mt-4"
@@ -80,7 +103,7 @@ export function NotificationsScreen() {
         />
         {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
         <div className="mt-6 grid gap-3">
-          {!loading && items.length === 0 ? (
+          {!loading && !error && items.length === 0 ? (
             <p className="text-sm text-ink/55">{debouncedSearch ? "No notifications match your search." : "No notifications."}</p>
           ) : null}
           {items.map((item) => (
@@ -97,10 +120,15 @@ export function NotificationsScreen() {
                       size="sm"
                       variant="outline"
                       onClick={async () => {
-                        await markNotificationRead(item.id);
-                        setItems((prev) =>
-                          prev.map((row) => (row.id === item.id ? { ...row, read: true } : row)),
-                        );
+                        try {
+                          await markNotificationRead(item.id);
+                          setItems((prev) =>
+                            prev.map((row) => (row.id === item.id ? { ...row, read: true } : row)),
+                          );
+                          setError("");
+                        } catch (actionError) {
+                          setError(actionError instanceof Error ? actionError.message : "Could not update notification");
+                        }
                       }}
                     >
                       Mark read
@@ -110,8 +138,13 @@ export function NotificationsScreen() {
                   )}
                   <DismissButton
                     onClick={async () => {
-                      await dismissNotification(item.id);
-                      setItems((prev) => prev.filter((row) => row.id !== item.id));
+                      try {
+                        await dismissNotification(item.id);
+                        setItems((prev) => prev.filter((row) => row.id !== item.id));
+                        setError("");
+                      } catch (actionError) {
+                        setError(actionError instanceof Error ? actionError.message : "Could not dismiss notification");
+                      }
                     }}
                   />
                 </div>
