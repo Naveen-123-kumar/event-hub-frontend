@@ -2,7 +2,7 @@
 
 import { Form, Formik } from "formik";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CustomerShell } from "@/components/layout/customer-shell";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
@@ -10,6 +10,8 @@ import { Field, Input, Textarea } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
 import {
   createSupportTicketRequest,
+  addSupportMessage,
+  getSupportTicket,
   listMyBookings,
   listSupportTickets,
 } from "@/lib/api/services";
@@ -162,7 +164,7 @@ export function CustomerSupportScreen() {
               <Card key={ticket._id} className="p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <p className="font-medium">{ticket.subject}</p>
+                    <Link href={`/customer/support/${ticket._id}`} className="font-medium underline">{ticket.subject}</Link>
                     <p className="mt-1 text-sm text-ink/65">{ticket.description}</p>
                     <p className="mt-2 text-xs text-ink/40">{formatDateTime(ticket.createdAt)}</p>
                     {ticket.resolution ? (
@@ -189,6 +191,86 @@ export function CustomerSupportScreen() {
           ) : null}
         </div>
       </div>
+    </CustomerShell>
+  );
+}
+
+export function CustomerSupportTicketDetailsScreen({ ticketId }: { ticketId: string }) {
+  const push = useToastStore((s) => s.push);
+  const [data, setData] = useState<Awaited<ReturnType<typeof getSupportTicket>> | null>(null);
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const reload = useCallback(async () => {
+    setLoading(true);
+    try {
+      setData(await getSupportTicket(ticketId));
+      setError("");
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Could not load ticket");
+    } finally {
+      setLoading(false);
+    }
+  }, [ticketId]);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  return (
+    <CustomerShell>
+      {loading ? <p className="text-sm text-ink/55">Loading ticket…</p> : null}
+      {error ? <p role="alert" className="text-sm text-red-600">{error}</p> : null}
+      {data ? (
+        <div>
+          <Link href="/customer/support" className="text-sm underline">← My support tickets</Link>
+          <h1 className="mt-3 font-display text-4xl">{data.ticket.subject}</h1>
+          <div className="mt-3 flex gap-2">
+            <Badge>{data.ticket.status}</Badge>
+            <Badge>{data.ticket.priority}</Badge>
+          </div>
+          <Card className="mt-6 p-5">
+            <p className="text-sm">{data.ticket.description}</p>
+          </Card>
+          <Card className="mt-4 p-5">
+            <h2 className="font-display text-2xl">Conversation</h2>
+            <div className="mt-4 grid gap-3">
+              {data.messages.map((item) => (
+                <div key={item._id} className="rounded-xl bg-ink/[0.04] p-3">
+                  <p className="text-sm">{item.message}</p>
+                  <p className="mt-2 text-xs text-ink/45">{formatDateTime(item.createdAt)}</p>
+                </div>
+              ))}
+              {!data.messages.length ? <p className="text-sm text-ink/55">No responses yet.</p> : null}
+            </div>
+            {data.ticket.status !== "closed" ? (
+              <div className="mt-5 grid gap-3">
+                <Textarea value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Reply to support…" />
+                <Button
+                  disabled={!message.trim()}
+                  onClick={async () => {
+                    try {
+                      await addSupportMessage(ticketId, { message: message.trim(), visibility: "customer" });
+                      setMessage("");
+                      await reload();
+                      push({ title: "Reply sent" });
+                    } catch (sendError) {
+                      push({
+                        title: "Could not send reply",
+                        description: sendError instanceof Error ? sendError.message : "Try again",
+                        tone: "err",
+                      });
+                    }
+                  }}
+                >
+                  Send reply
+                </Button>
+              </div>
+            ) : null}
+          </Card>
+        </div>
+      ) : null}
     </CustomerShell>
   );
 }

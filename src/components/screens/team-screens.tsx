@@ -8,6 +8,7 @@ import { Field, Input, PasswordInput, Select } from "@/components/ui/input";
 import {
   assignUserRole,
   createOrganizationAdmin,
+  createSupportAgent,
   deleteUserRequest,
   listOrganizations,
   listUsers,
@@ -161,6 +162,60 @@ export function AdminTeamScreen() {
               {status ? <p className="text-sm text-red-600">{status}</p> : null}
               <Button type="submit" disabled={isSubmitting}>
                 {isSubmitting ? "Creating…" : "Create admin"}
+              </Button>
+            </Form>
+          )}
+        </Formik>
+      ) : null}
+
+      {superAdmin ? (
+        <Formik
+          initialValues={{ name: "", email: "", phone: "", password: "", organizationId: "" }}
+          onSubmit={async (values, helpers) => {
+            try {
+              await createSupportAgent({
+                name: values.name.trim(),
+                email: values.email.trim(),
+                phone: values.phone.trim() || undefined,
+                password: values.password,
+                organizationId: values.organizationId,
+              });
+              helpers.resetForm();
+              push({ title: "Support agent created", description: values.email });
+              reload();
+            } catch (err) {
+              helpers.setStatus(err instanceof Error ? err.message : "Could not create support agent");
+            } finally {
+              helpers.setSubmitting(false);
+            }
+          }}
+        >
+          {({ values, handleChange, handleBlur, isSubmitting, status }) => (
+            <Form className="mt-6 grid max-w-xl gap-4 rounded-3xl border border-ink/8 bg-white/70 p-5">
+              <h2 className="font-display text-2xl">New support agent</h2>
+              <Field label="Name">
+                <Input name="name" value={values.name} onChange={handleChange} onBlur={handleBlur} required />
+              </Field>
+              <Field label="Email">
+                <Input name="email" type="email" value={values.email} onChange={handleChange} onBlur={handleBlur} required />
+              </Field>
+              <Field label="Phone">
+                <Input name="phone" value={values.phone} onChange={handleChange} onBlur={handleBlur} />
+              </Field>
+              <Field label="Password">
+                <PasswordInput name="password" value={values.password} onChange={handleChange} onBlur={handleBlur} required minLength={8} autoComplete="new-password" />
+              </Field>
+              <Field label="Organization">
+                <Select name="organizationId" value={values.organizationId} onChange={handleChange} required>
+                  <option value="">Choose an organization</option>
+                  {orgs.map((org) => (
+                    <option key={org._id} value={org._id}>{org.name}</option>
+                  ))}
+                </Select>
+              </Field>
+              {status ? <p className="text-sm text-red-600">{status}</p> : null}
+              <Button type="submit" disabled={isSubmitting}>
+                {isSubmitting ? "Creating…" : "Create support agent"}
               </Button>
             </Form>
           )}

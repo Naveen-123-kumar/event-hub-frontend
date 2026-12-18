@@ -343,6 +343,20 @@ export async function createOrganizationAdmin(input: {
   }
 }
 
+export async function createSupportAgent(input: {
+  name: string;
+  email: string;
+  phone?: string;
+  password: string;
+  organizationId: string;
+}) {
+  try {
+    return await bffData<UserRecord>(apiClient.post("/users/support-agents", input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
 export async function assignUserRole(userId: string, role: UserRecord["role"]) {
   try {
     return await apiClient.patch(`/users/${userId}/role`, { role });
@@ -1322,9 +1336,83 @@ export async function listSupportTickets(page = 1, q?: string) {
   }
 }
 
+export async function listSupportQueue(query: {
+  page?: number;
+  q?: string;
+  status?: SupportTicketRecord["status"];
+  priority?: SupportTicketRecord["priority"];
+  queue?: "all" | "mine" | "unassigned";
+} = {}) {
+  try {
+    return await paginatedData<SupportTicketRecord>(
+      apiClient.get("/support/tickets", {
+        params: {
+          page: query.page ?? 1,
+          limit: 50,
+          q: query.q,
+          status: query.status,
+          priority: query.priority,
+          queue: query.queue,
+        },
+      }),
+    );
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function getSupportDashboard() {
+  try {
+    return await bffData<{
+      total: number;
+      open: number;
+      inProgress: number;
+      waiting: number;
+      resolved: number;
+      closed: number;
+      assigned: number;
+      unassigned: number;
+      recent: SupportTicketRecord[];
+    }>(apiClient.get("/support/dashboard"));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function getSupportTicket(id: string) {
+  try {
+    return await bffData<{
+      ticket: SupportTicketRecord;
+      messages: Array<{ _id: string; senderId: { _id: string; name?: string; email: string } | string; senderRole: string; visibility: "customer" | "internal"; message: string; createdAt: string }>;
+      history: Array<{ _id: string; actorId: { _id: string; name?: string; email: string } | string; actorRole: string; action: string; details?: Record<string, unknown>; createdAt: string }>;
+      booking: BookingRecord | null;
+    }>(apiClient.get(`/support/tickets/${id}`));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
+export async function addSupportMessage(
+  id: string,
+  input: { message: string; visibility: "customer" | "internal" },
+) {
+  try {
+    return await bffData<unknown>(apiClient.post(`/support/tickets/${id}/messages`, input));
+  } catch (error) {
+    throw new Error(axiosMessage(error));
+  }
+}
+
 export async function updateSupportTicket(
   id: string,
-  input: { status?: SupportTicketRecord["status"]; priority?: SupportTicketRecord["priority"]; resolution?: string },
+  input: {
+    status?: SupportTicketRecord["status"];
+    priority?: SupportTicketRecord["priority"];
+    resolution?: string;
+    assignedTo?: string | null;
+    category?: SupportTicketRecord["category"];
+    escalate?: boolean;
+  },
 ) {
   try {
     return await apiClient.patch(`/support/tickets/${id}`, input);

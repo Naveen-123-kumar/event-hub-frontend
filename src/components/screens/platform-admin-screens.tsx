@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AdminShell } from "@/components/layout/admin-shell";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,9 @@ import {
   listEventReports,
   listRolePermissions,
   listSupportTickets,
+  listSupportQueue,
+  getSupportTicket,
+  addSupportMessage,
   reviewEventReport,
   updatePlatformSettings,
   updateSupportTicket,
@@ -26,6 +30,7 @@ import { formatDateTime } from "@/lib/format";
 import { roleLabel } from "@/lib/roles";
 import { useToastStore } from "@/stores/toast-store";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useAuthStore } from "@/stores/auth-store";
 
 type EventReport = {
   _id: string;
@@ -187,13 +192,22 @@ export function AdminSupportScreen() {
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<SupportTicketRecord["status"] | "">("");
+  const [priorityFilter, setPriorityFilter] = useState<SupportTicketRecord["priority"] | "">("");
+  const [queue, setQueue] = useState<"all" | "mine" | "unassigned">("all");
   const debouncedSearch = useDebouncedValue(search.trim());
   const requestId = useRef(0);
   const push = useToastStore((state) => state.push);
 
   const reload = useCallback(() => {
     const request = ++requestId.current;
-    listSupportTickets(page, debouncedSearch).then((result) => {
+    listSupportQueue({
+      page,
+      q: debouncedSearch,
+      status: statusFilter || undefined,
+      priority: priorityFilter || undefined,
+      queue,
+    }).then((result) => {
       if (request !== requestId.current) return;
       setTickets(result.data);
       setTotalPages(result.pagination.pages);
@@ -203,7 +217,7 @@ export function AdminSupportScreen() {
     }).finally(() => {
       if (request === requestId.current) setLoading(false);
     });
-  }, [debouncedSearch, page]);
+  }, [debouncedSearch, page, priorityFilter, queue, statusFilter]);
 
   useEffect(() => {
     reload();
@@ -224,6 +238,21 @@ export function AdminSupportScreen() {
           setSearch(value);
         }}
       />
+      <div className="mt-4 grid gap-2 sm:grid-cols-3">
+        <Select aria-label="Queue" value={queue} onChange={(event) => { setQueue(event.target.value as "all" | "mine" | "unassigned"); setPage(1); }}>
+          <option value="all">All tickets</option>
+          <option value="mine">Assigned to me</option>
+          <option value="unassigned">Unassigned</option>
+        </Select>
+        <Select aria-label="Status filter" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as SupportTicketRecord["status"] | ""); setPage(1); }}>
+          <option value="">All statuses</option>
+          {["open", "in_progress", "waiting", "resolved", "closed"].map((item) => <option key={item} value={item}>{item}</option>)}
+        </Select>
+        <Select aria-label="Priority filter" value={priorityFilter} onChange={(event) => { setPriorityFilter(event.target.value as SupportTicketRecord["priority"] | ""); setPage(1); }}>
+          <option value="">All priorities</option>
+          {["low", "normal", "high", "urgent"].map((item) => <option key={item} value={item}>{item}</option>)}
+        </Select>
+      </div>
       {error ? <p role="alert" className="mt-4 text-sm text-red-600">{error}</p> : null}
       <div className="mt-6 grid gap-3">
         {!loading && tickets.length === 0 && !error ? <p className="text-sm text-ink/55">{debouncedSearch ? "No tickets match your search." : "No support tickets."}</p> : null}
@@ -273,7 +302,7 @@ function SupportTicketCard({
     <Card className="grid gap-4 p-4 lg:grid-cols-[1fr_auto]">
       <div>
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-medium">{ticket.subject}</h2>
+          <Link href={`/admin/support/${ticket._id}`} className="font-medium underline">{ticket.subject}</Link>
           <Badge>{ticket.status}</Badge>
           <Badge>{ticket.priority}</Badge>
         </div>
@@ -314,6 +343,176 @@ function SupportTicketCard({
         </Button>
       </div>
     </Card>
+  );
+}
+
+export function SupportTicketDetailsScreen({ ticketId }: { ticketId: string }) {
+  const actor = useAuthStore((state) => state.user);
+  const push = useToastStore((state) => state.push);
+  const [data, setData] = useState<Awaited<ReturnType<typeof getSupportTicket>> | null>(null);
+  const [status, setStatus] = useState<SupportTicketRecord["status"]>("open");
+  const [priority, setPriority] = useState<SupportTicketRecord["priority"]>("normal");
+  const [category, setCategory] = useState<NonNullable<SupportTicketRecord["category"]>>("general");
+  const [resolution, setResolution] = useState("");
+  const [message, setMessage] = useState("");
+  const [visibility, setVisibility] = useState<"customer" | "internal">("customer");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const reload = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await getSupportTicket(ticketId);
+      setData(result);
+      setStatus(result.ticket.status);
+      setPriority(result.ticket.priority);
+      setCategory(result.ticket.category ?? "general");
+      setResolution(result.ticket.resolution ?? "");
+      setError("");
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Could not load ticket");
+    } finally {
+      setLoading(false);
+    }
+  }, [ticketId]);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  if (loading) return <AdminShell><p className="text-sm text-ink/55">Loading ticket…</p></AdminShell>;
+  if (error) return <AdminShell><p role="alert" className="text-sm text-red-600">{error}</p></AdminShell>;
+  if (!data) return null;
+
+  const customer = typeof data.ticket.userId === "string"
+    ? data.ticket.userId
+    : data.ticket.userId.email;
+
+  return (
+    <AdminShell>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <Link href="/admin/support" className="text-sm underline">← Support queue</Link>
+          <h1 className="mt-3 font-display text-4xl">{data.ticket.subject}</h1>
+          <p className="mt-2 text-sm text-ink/55">{customer}</p>
+        </div>
+        <Badge>{data.ticket.status}</Badge>
+      </div>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_280px]">
+        <div className="grid gap-4">
+          <Card className="p-5">
+            <p className="text-xs uppercase tracking-[0.16em] text-ink/45">Customer request</p>
+            <p className="mt-3 whitespace-pre-wrap text-sm">{data.ticket.description}</p>
+            {data.booking ? (
+              <div className="mt-4 rounded-xl border border-ink/8 p-3 text-sm">
+                <p className="font-medium">Related booking · {data.booking.bookingNumber}</p>
+                <p className="mt-1 text-ink/55">{data.booking.eventTitle ?? data.booking.eventId} · {data.booking.status} · {data.booking.paymentStatus}</p>
+              </div>
+            ) : null}
+          </Card>
+
+          <Card className="p-5">
+            <h2 className="font-display text-2xl">Conversation</h2>
+            <div className="mt-4 grid gap-3">
+              {data.messages
+                .filter((item) => item.visibility === "customer")
+                .map((item) => (
+                  <div key={item._id} className="rounded-xl bg-ink/[0.04] p-3">
+                    <p className="text-sm">{item.message}</p>
+                    <p className="mt-2 text-xs text-ink/45">{typeof item.senderId === "string" ? item.senderRole : item.senderId.email} · {formatDateTime(item.createdAt)}</p>
+                  </div>
+                ))}
+              {!data.messages.some((item) => item.visibility === "customer") ? (
+                <p className="text-sm text-ink/55">No public replies yet.</p>
+              ) : null}
+            </div>
+            {data.messages.some((item) => item.visibility === "internal") ? (
+              <div className="mt-5">
+                <h3 className="text-sm font-medium">Internal notes</h3>
+                <div className="mt-2 grid gap-2">
+                  {data.messages.filter((item) => item.visibility === "internal").map((item) => (
+                    <div key={item._id} className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                      <p className="text-sm">{item.message}</p>
+                      <p className="mt-2 text-xs text-ink/45">{formatDateTime(item.createdAt)}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <div className="mt-5 grid gap-3">
+              <Select value={visibility} onChange={(event) => setVisibility(event.target.value as "customer" | "internal")} aria-label="Message visibility">
+                <option value="customer">Customer response</option>
+                <option value="internal">Internal note</option>
+              </Select>
+              <Textarea value={message} onChange={(event) => setMessage(event.target.value)} placeholder={visibility === "customer" ? "Write a response…" : "Add an internal note…"} />
+              <Button
+                disabled={!message.trim()}
+                onClick={async () => {
+                  try {
+                    await addSupportMessage(ticketId, { message: message.trim(), visibility });
+                    setMessage("");
+                    await reload();
+                    push({ title: visibility === "customer" ? "Response sent" : "Internal note added" });
+                  } catch (sendError) {
+                    push({ title: "Could not add response", description: sendError instanceof Error ? sendError.message : "Try again", tone: "err" });
+                  }
+                }}
+              >
+                {visibility === "customer" ? "Send response" : "Add note"}
+              </Button>
+            </div>
+          </Card>
+
+          <Card className="p-5">
+            <h2 className="font-display text-2xl">History</h2>
+            <div className="mt-3 grid gap-2">
+              {data.history.map((item) => (
+                <p key={item._id} className="text-sm text-ink/65">
+                  {item.action} · {typeof item.actorId === "string" ? item.actorRole : item.actorId.email} · {formatDateTime(item.createdAt)}
+                </p>
+              ))}
+              {!data.history.length ? <p className="text-sm text-ink/55">No history recorded.</p> : null}
+            </div>
+          </Card>
+        </div>
+
+        <Card className="h-fit p-5">
+          <h2 className="font-display text-2xl">Manage</h2>
+          <div className="mt-4 grid gap-3">
+            <Select aria-label="Ticket status" value={status} onChange={(event) => setStatus(event.target.value as SupportTicketRecord["status"])}>
+              {["open", "in_progress", "waiting", "resolved", "closed"].map((item) => <option key={item} value={item}>{item}</option>)}
+            </Select>
+            <Select aria-label="Ticket priority" value={priority} onChange={(event) => setPriority(event.target.value as SupportTicketRecord["priority"])}>
+              {["low", "normal", "high", "urgent"].map((item) => <option key={item} value={item}>{item}</option>)}
+            </Select>
+            <Select aria-label="Ticket category" value={category} onChange={(event) => setCategory(event.target.value as NonNullable<SupportTicketRecord["category"]>)}>
+              {["general", "booking", "payment", "refund", "event", "account", "technical"].map((item) => <option key={item} value={item}>{item}</option>)}
+            </Select>
+            <Textarea value={resolution} onChange={(event) => setResolution(event.target.value)} placeholder="Resolution" />
+            <Button
+              onClick={async () => {
+                try {
+                  await updateSupportTicket(ticketId, {
+                    status,
+                    priority,
+                    category,
+                    resolution: resolution.trim() || undefined,
+                    ...(actor?.role === "support_agent" ? { assignedTo: actor.id } : {}),
+                  });
+                  await reload();
+                  push({ title: "Support ticket updated" });
+                } catch (updateError) {
+                  push({ title: "Could not update ticket", description: updateError instanceof Error ? updateError.message : "Try again", tone: "err" });
+                }
+              }}
+            >
+              Save ticket
+            </Button>
+          </div>
+        </Card>
+      </div>
+    </AdminShell>
   );
 }
 

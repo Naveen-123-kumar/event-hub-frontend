@@ -137,6 +137,8 @@ export interface SupportTicketRecord {
   description: string;
   status: "open" | "in_progress" | "waiting" | "resolved" | "closed";
   priority: "low" | "normal" | "high" | "urgent";
+  category?: "general" | "booking" | "payment" | "refund" | "event" | "account" | "technical";
+  assignedTo?: { _id: string; name?: string; email: string } | string;
   resolution?: string;
   createdAt: string;
 }

@@ -61,6 +61,20 @@ const eventManagerNav: {
   { href: "/event-manager/profile", label: "Profile", icon: UserRound },
 ];
 
+const supportAgentNav: {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+}[] = [
+  { href: "/support/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/admin/support", label: "Support", icon: MessageCircle },
+  { href: "/admin/bookings", label: "Bookings", icon: Ticket },
+  { href: "/admin/customers", label: "Customers", icon: Users },
+  { href: "/admin/payments", label: "Payments", icon: CreditCard },
+  { href: "/notifications", label: "Notifications", icon: Bell },
+  { href: "/profile", label: "Profile", icon: UserRound },
+];
+
 export function AdminShell({ children }: { children: import("react").ReactNode }) {
   const role = useAuthStore((s) => s.user?.role);
   return (
@@ -91,7 +105,9 @@ function AdminNav() {
   const role = useAuthStore((s) => s.user?.role);
   const visible = role === "event_manager"
     ? eventManagerNav
-    : nav
+    : role === "support_agent"
+      ? supportAgentNav
+      : nav
         .filter((item) => item.href === "/admin" || !item.roles || (role && item.roles.includes(role)))
         .map((item) =>
           item.href === "/admin" ? { ...item, href: dashboardPathForRole(role) } : item,

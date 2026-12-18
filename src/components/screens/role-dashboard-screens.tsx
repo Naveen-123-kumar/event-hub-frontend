@@ -6,12 +6,13 @@ import { AdminShell } from "@/components/layout/admin-shell";
 import { CustomerShell } from "@/components/layout/customer-shell";
 import { Badge, Card } from "@/components/ui/card";
 import {
+  getSupportDashboard,
   listMyBookings,
   listNotifications,
   listWishlist,
 } from "@/lib/api/services";
 import { formatCurrency, formatDateTime } from "@/lib/format";
-import type { BookingRecord, EventRecord, NotificationRecord } from "@/lib/types";
+import type { BookingRecord, EventRecord, NotificationRecord, SupportTicketRecord } from "@/lib/types";
 
 const HOLD_STATUSES = new Set(["PENDING", "RESERVED", "PAYMENT_PENDING"]);
 const CLOSED_STATUSES = new Set(["CANCELLED", "FAILED", "EXPIRED"]);
@@ -194,13 +195,72 @@ export function CustomerDashboardScreen() {
 }
 
 export function SupportDashboardScreen() {
+  const [metrics, setMetrics] = useState<{
+    total: number;
+    open: number;
+    inProgress: number;
+    waiting: number;
+    resolved: number;
+    closed: number;
+    assigned: number;
+    unassigned: number;
+    recent: SupportTicketRecord[];
+  } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    getSupportDashboard()
+      .then(setMetrics)
+      .catch((loadError: unknown) => setError(loadError instanceof Error ? loadError.message : "Could not load dashboard"))
+      .finally(() => setLoading(false));
+  }, []);
+
   return (
     <AdminShell>
       <h1 className="font-display text-4xl">Support Dashboard</h1>
-      <p className="mt-2 text-sm text-ink/55">Open the support workspace to review assigned customer requests.</p>
-      <Card className="mt-6 p-5">
-        <Link href="/admin/support" className="font-medium underline">Open support workspace</Link>
-      </Card>
+      <p className="mt-2 text-sm text-ink/55">Review support workload and recently updated customer requests.</p>
+      {loading ? <p className="mt-6 text-sm text-ink/55">Loading…</p> : null}
+      {error ? <p role="alert" className="mt-6 text-sm text-red-600">{error}</p> : null}
+      {metrics ? (
+        <>
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              ["Total", metrics.total],
+              ["Open", metrics.open],
+              ["In progress", metrics.inProgress],
+              ["Waiting", metrics.waiting],
+              ["Resolved", metrics.resolved],
+              ["Closed", metrics.closed],
+              ["Assigned", metrics.assigned],
+              ["Unassigned", metrics.unassigned],
+            ].map(([label, value]) => (
+              <Card key={String(label)} className="p-5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-ink/45">{label}</p>
+                <p className="mt-2 font-display text-3xl">{String(value)}</p>
+              </Card>
+            ))}
+          </div>
+          <Card className="mt-6 p-5">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-display text-2xl">Recently updated</h2>
+              <Link href="/admin/support" className="text-sm underline">Open support workspace</Link>
+            </div>
+            <div className="mt-4 grid gap-2">
+              {metrics.recent.map((ticket) => (
+                <Link key={ticket._id} href={`/admin/support/${ticket._id}`} className="flex items-center justify-between gap-3 rounded-xl border border-ink/8 p-3 text-sm hover:bg-white">
+                  <span>
+                    <span className="block font-medium">{ticket.subject}</span>
+                    <span className="text-ink/55">{formatDateTime(ticket.createdAt)}</span>
+                  </span>
+                  <Badge>{ticket.status}</Badge>
+                </Link>
+              ))}
+              {!metrics.recent.length ? <p className="text-sm text-ink/55">No support tickets yet.</p> : null}
+            </div>
+          </Card>
+        </>
+      ) : null}
     </AdminShell>
   );
 }
